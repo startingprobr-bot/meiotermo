@@ -132,10 +132,7 @@ app.get('/api/me', auth, wrap(async (req, res) => {
   const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver,COALESCE(about,\'\') about,extras FROM families WHERE id=?', [fid]);
   family.extras = parseExtras(family.extras);
   const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
-  // saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
-  const [accounts] = await pool.query(`SELECT a.id,a.name,a.emoji,a.initial,
-    a.initial + COALESCE((SELECT SUM(IF(t.type='in',t.amount,-t.amount)) FROM txs t WHERE t.account_id=a.id AND t.paid=1),0) balance
-    FROM accounts a WHERE a.family_id=? AND a.active=1 ORDER BY a.sort,a.id`, [fid]);
+  const accounts = await accountsOf(fid);
   const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
   res.json({ me: { id: m.id, name: m.name, emoji: m.emoji, color: m.color, style: m.style, about: m.about || '', email: m.email },
     family, members, accounts, categories, ai: ai.enabled(), vapid: await getSetting('vapid_public') });
@@ -192,7 +189,10 @@ app.post('/api/accounts', auth, wrap(async (req, res) => {
 // "Quanto vocês têm hoje?": define o saldo inicial de várias contas de uma vez
 app.put('/api/accounts/initial', auth, wrap(async (req, res) => {
   for (const a of (Array.isArray(req.body.accounts) ? req.body.accounts : []).slice(0, 50))
-    await pool.query('UPDATE accounts SET initial=? WHERE id=? AND family_id=?', [money(a.initial), +a.id, req.session.fid]);
+    // "balance" = quanto tem hoje: o saldo inicial vira o que falta para chegar nesse valor
+    if (a.balance != null) await pool.query(`UPDATE accounts SET initial=? - COALESCE((SELECT SUM(IF(t.type='in',t.amount,-t.amount)) FROM txs t WHERE t.account_id=accounts.id AND t.paid=1),0)
+      WHERE id=? AND family_id=?`, [money(a.balance), +a.id, req.session.fid]);
+    else await pool.query('UPDATE accounts SET initial=? WHERE id=? AND family_id=?', [money(a.initial), +a.id, req.session.fid]);
   res.json({ ok: true });
 }));
 app.put('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
@@ -295,6 +295,13 @@ const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.cat
   t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part
   FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id`;
 
+// saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
+async function accountsOf(fid) {
+  const [rows] = await pool.query(`SELECT a.id,a.name,a.emoji,a.initial,
+    a.initial + COALESCE((SELECT SUM(IF(t.type='in',t.amount,-t.amount)) FROM txs t WHERE t.account_id=a.id AND t.paid=1),0) balance
+    FROM accounts a WHERE a.family_id=? AND a.active=1 ORDER BY a.sort,a.id`, [fid]);
+  return rows.map(r => ({ ...r, initial: +r.initial, balance: money(+r.balance) }));
+}
 async function monthData(fid, ym) {
   const first = `${ym}-01`, last = ymd(new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)));
   const [[s]] = await pool.query(`SELECT
@@ -330,7 +337,7 @@ app.get('/api/month', auth, wrap(async (req, res) => {
   const ym = /^\d{4}-\d{2}$/.test(req.query.ym || '') ? req.query.ym : today().slice(0, 7);
   const d = await monthData(req.session.fid, ym);
   const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND t.date BETWEEN ? AND ? ORDER BY t.date DESC, t.id DESC`, [req.session.fid, d.first, d.last]);
-  res.json({ ym, summary: d.summary, boxes: d.boxes, txs });
+  res.json({ ym, summary: d.summary, boxes: d.boxes, txs, accounts: await accountsOf(req.session.fid) });
 }));
 app.get('/api/pending', auth, wrap(async (req, res) => {
   const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND t.paid=0 ORDER BY t.date LIMIT 100`, [req.session.fid]);

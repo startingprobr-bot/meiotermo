@@ -238,6 +238,7 @@ function renderHome() {
       <div class="hero">
         <div class="lbl">Saldo atual</div>
         <div class="big num" id="saldo">R$ 0,00</div>
+        <div class="acc-bal" id="accBal"></div>
         <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
       </div>
       <div class="flow">
@@ -277,8 +278,22 @@ async function loadMonth() {
   $('#mood').innerHTML = s.previsto >= s.saldo && s.previsto > 0 ? `${ic('leaf')} no azul` : s.previsto < 0 ? `${ic('heart')} bora ajustar` : `${ic('sparkle')} seguindo`;
   $('#pend').classList.toggle('hide', !s.pendentes);
   $('#pendT').textContent = s.pendentes === 1 ? '1 conta esperando ser paga' : `${s.pendentes} contas esperando ser pagas`;
+  if (d.accounts) S.accounts = d.accounts.map(a => ({ ...(S.accounts.find(x => x.id === a.id) || {}), ...a }));
+  renderAccBal(s.saldo);
   renderBoxes(d.boxes, s.entrou);
   renderFeed(d.txs);
+}
+
+// Em letras pequenas, quanto tem em cada conta. Tocar abre "Quanto tem em cada conta?"
+function renderAccBal(total) {
+  const box = $('#accBal'); if (!box) return;
+  // lançamentos sem conta entram no total; mostra a diferença para a soma bater
+  const rest = Math.round((total - S.accounts.reduce((s, a) => s + (+a.balance || 0), 0)) * 100) / 100;
+  const line = (e, n, v) => `<span>${emo(e)} ${esc(n)} <b class="num ${v < 0 ? 'neg' : ''}">${brl(v || 0)}</b></span>`;
+  box.innerHTML = S.accounts.map(a => line(a.emoji, a.name, a.balance)).join('')
+    + (rest ? line('h:Tag01', 'Sem conta', rest) : '')
+    + `<button class="ed" id="accEd">${ic('edit')} ajustar</button>`;
+  $('#accEd').onclick = () => { Sound.play('tap'); initialSheet(); };
 }
 
 const BOXES = {
@@ -351,32 +366,39 @@ function txForm(t = null, preset = {}) {
     description: t?.description || preset.description || '', repeat: 'once', n: 12,
   };
   const receipt = preset.receipt || null;
-  const { el, close } = sheet(`<h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
-    ${t || receipt ? '' : `<div class="from-row"><button class="from-gal" id="gal">${ic('gallery')} Foto de nota <b>da galeria</b></button><button class="from-gal" id="impX">${ic('download')} Extrato <b>do banco</b></button></div>`}
+  // Formulário compacto: valor em cima, categorias numa faixa que desliza de lado, o resto em linhas curtas.
+  const { el, close } = sheet(`<div class="txf"><h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
     <div class="seg ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button></div>
-    <div class="amount ${f.type}" id="amt"><small>Valor</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
-    <div class="field"><label>Categoria</label><div id="cats"></div></div>
-    <div class="field"><label>O que foi?</label><input id="desc" maxlength="120" placeholder="Ex.: Feira do sábado" value="${esc(f.description)}"></div>
-    <div class="field"><label>Quando</label><div class="chips" id="dates"></div></div>
-    <div class="field"><label>Conta</label><div class="chips" id="accs"></div></div>
-    ${t ? '' : `<div class="field"><label>Repetição</label><div class="chips" id="rep">
-      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div>
-      <div id="repN" class="hide" style="margin-top:10px;display:flex;align-items:center;gap:10px"><input id="n" type="number" min="2" max="60" value="12" style="width:90px;text-align:center;font-weight:900"><span id="repT" style="color:var(--soft);font-weight:700"></span></div></div>`}
-    <div class="field"><button class="switch ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button></div>
-    ${t?.group_id ? `<div class="field"><button class="switch" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button></div>` : ''}
-    <button class="btn ${f.type}" id="save"></button>`);
+    <div class="amount ${f.type}" id="amt"><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
+    <input id="desc" class="desc" maxlength="120" placeholder="O que foi? Ex.: Feira do sábado" aria-label="O que foi?" value="${esc(f.description)}">
+    <div class="frow-t"><span>Categoria</span><small id="catBox"></small></div>
+    <div id="cats" class="cat-strip"></div>
+    <div class="frow"><label>Quando</label><div class="chips" id="dates"></div></div>
+    <div class="frow"><label>Conta</label><div class="chips" id="accs"></div></div>
+    ${t ? '' : `<div class="frow"><label>Repetir</label><div class="chips" id="rep">
+      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div></div>
+      <div id="repN" class="frow hide"><label></label><div class="rep-n"><input id="n" type="number" min="2" max="60" value="12"><span id="repT"></span></div></div>`}
+    <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
+    ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
+    <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
+    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota da galeria</button><button id="impX">${ic('download')} Extrato do banco</button></div>`}</div></div>`);
   const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); };
   const paint = () => {
     $('#seg', el).className = `seg ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
     $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
     const cats = S.categories.filter(c => c.kind === f.type);
     if (!cats.some(c => c.id === f.category_id)) f.category_id = null;
-    $('#cats', el).innerHTML = catGroups(f.type).map(g => `${g.label ? `<div class="cat-h">${g.label}</div>` : ''}<div class="cats">${g.cats.map(c =>
-      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span class="tn-${g.cls}">${emo(c.emoji)}</span>${esc(c.name)}</button>`).join('')}</div>`).join('');
+    // todas numa faixa só, na ordem das caixinhas; a cor do ícone mostra a caixinha
+    $('#cats', el).innerHTML = catGroups(f.type).flatMap(g => g.cats.map(c =>
+      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}" data-g="${esc(g.name || '')}"><span class="tn-${g.cls}">${emo(c.emoji)}</span>${esc(c.name)}</button>`)).join('');
+    const boxT = () => { const b = $('#cats .cat.on', el); $('#catBox', el).textContent = b?.dataset.g ? `conta na caixinha ${b.dataset.g}` : ''; };
     $$('#cats .cat', el).forEach(b => b.onclick = () => {
       f.category_id = +b.dataset.c; Sound.play('tap'); vibrate(6);
-      $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b));
+      $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b)); boxT();
     });
+    boxT();
+    const on = $('#cats .cat.on', el), strip = $('#cats', el); // a escolhida fica visível, sem rolar a folha
+    if (on) strip.scrollLeft = on.offsetLeft - strip.clientWidth / 2 + on.clientWidth / 2;
     $('#paidT', el).textContent = f.paid ? (f.type === 'in' ? 'O dinheiro já caiu' : 'Já saiu da conta') : (f.type === 'in' ? 'Ainda vai entrar' : 'Fica em "a pagar"');
     $('#save', el).className = `btn ${f.type}`;
     $('#save', el).innerHTML = t ? 'Salvar alterações' : f.type === 'in' ? `${ic('in')} Lançar entrada` : `${ic('out')} Lançar saída`;

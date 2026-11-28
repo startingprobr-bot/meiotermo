@@ -143,16 +143,17 @@ function importSheet() {
   };
 }
 
-// ---------- Começar do zero: quanto tem em cada conta hoje ----------
+// ---------- Quanto tem em cada conta hoje (começar do zero ou acertar o saldo) ----------
+const money2 = (v) => (Math.round(+v * 100) / 100).toFixed(2);
 function initialSheet() {
-  const { el, close } = sheet(`<h2>Quanto vocês têm hoje?${closeBtn}</h2>
-    <p class="page-s" style="margin-top:-6px">Não precisa lançar o passado. Diga quanto tem em cada conta agora e o Tindin começa daí. Cartão com fatura em aberto? Coloque com sinal de menos.</p>
+  const { el, close } = sheet(`<h2>Quanto tem em cada conta?${closeBtn}</h2>
+    <p class="page-s" style="margin-top:-6px">Coloque quanto tem <b>hoje</b> em cada conta (olhe no app do banco). O Tindin acerta o saldo sem mexer nos lançamentos. Cartão com fatura em aberto? Coloque com sinal de menos.</p>
     ${S.accounts.map(a => `<div class="init-row"><span class="ti tn-conta">${emo(a.emoji)}</span><b>${esc(a.name)}</b>
-      <div class="init-v"><span>R$</span><input inputmode="decimal" data-a="${a.id}" value="${+a.initial ? String(a.initial).replace('.', ',') : ''}" placeholder="0,00"></div></div>`).join('')}
+      <div class="init-v"><span>R$</span><input inputmode="decimal" data-a="${a.id}" value="${+a.balance ? money2(a.balance).replace('.', ',') : ''}" placeholder="0,00"></div></div>`).join('')}
     <p class="hint" style="text-align:left">Faltou alguma conta? Crie em <b>Eu → Contas</b>.</p>
-    <button class="btn" id="iniGo" style="margin-top:8px">Pronto, começar!</button>`);
+    <button class="btn" id="iniGo" style="margin-top:8px">Salvar saldos</button>`);
   $('#iniGo', el).onclick = async () => {
-    const accounts = $$('[data-a]', el).map(i => ({ id: +i.dataset.a, initial: brNum(i.value) || 0 }));
+    const accounts = $$('[data-a]', el).map(i => ({ id: +i.dataset.a, balance: brNum(i.value) || 0 }));
     try {
       await api('/api/accounts/initial', { method: 'PUT', body: { accounts } });
       Object.assign(S, await api('/api/me'));
