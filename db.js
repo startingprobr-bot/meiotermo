@@ -63,6 +63,8 @@ const COLUMNS = [
   ['families', 'extras', 'TEXT NULL'],
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
   ['txs', 'ext_id', 'VARCHAR(64) NULL'],
+  ['txs', 'viver_part', 'DECIMAL(12,2) NULL'], // parte de uma compra de mercado que conta na caixinha Viver (mimos + conveniência escolhida)
+  ['receipts', 'conv', 'VARCHAR(10) NULL'], // como a conveniência dessa nota conta: essencial | meio | viver
   ['members', 'reset_hash', 'VARCHAR(100) NULL'], // código de nova senha (guardado só o hash)
   ['members', 'reset_exp', 'DATETIME NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];

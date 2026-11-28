@@ -510,6 +510,26 @@ function receiptHtml(r) {
     <div class="legend">${Object.entries(KIND).map(([k, n]) => `<span><i class="kdot ${k}"></i>${n} ${brl(tot[k])}</span>`).join('')}</div>
     <div style="margin-top:8px">${r.items.map(i => `<div class="it"><div class="n"><i class="kdot ${i.kind}"></i><b>${i.qty > 1 ? i.qty + '× ' : ''}${esc(i.name)}</b></div><span class="p num">${brl(i.price)}</span></div>`).join('')}</div></div>`;
 }
+// Quanto de uma nota de mercado conta no Viver: mimos sempre; conveniência nada, metade ou tudo (mesma conta do servidor)
+const CONV = { essencial: 0, meio: 0.5, viver: 1 };
+const convTotals = (items) => items.reduce((a, i) => { if (i.kind === 'mimo') a.mimo += +i.price || 0; if (i.kind === 'conveniencia') a.conv += +i.price || 0; return a; }, { mimo: 0, conv: 0 });
+const viverOf = (items, conv) => { const t = convTotals(items); return Math.round((t.mimo + t.conv * (CONV[conv] ?? 0.5)) * 100) / 100; };
+function splitHtml(items, conv) {
+  const t = convTotals(items);
+  if (!t.mimo && !t.conv) return '';
+  return `<div class="card split-box">
+    <div class="split-t">${emo('h:Sparkles')}<span>Desta compra, <b id="spV">${brl(viverOf(items, conv))}</b> contam na caixinha <b>Viver</b></span></div>
+    ${t.mimo ? `<small>Os mimos (${brl(t.mimo)}) contam sempre no Viver.</small>` : ''}
+    ${t.conv ? `<label class="mini">A conveniência (${brl(t.conv)}) conta como:</label>
+      <div class="seg3">${[['essencial', 'Essencial'], ['meio', 'Meio a meio'], ['viver', 'Viver']].map(([k, n]) => `<button data-conv="${k}" class="${k === conv ? 'on' : ''}">${n}</button>`).join('')}</div>` : ''}
+  </div>`;
+}
+function bindSplit(root, items, onChange) {
+  $$('[data-conv]', root).forEach(b => b.onclick = () => {
+    $$('[data-conv]', root).forEach(x => x.classList.toggle('on', x === b));
+    $('#spV', root).textContent = brl(viverOf(items, b.dataset.conv)); Sound.play('tap'); onChange(b.dataset.conv);
+  });
+}
 async function openTx(id, opts = {}) {
   let t; try { t = await api('/api/tx/' + id); } catch (e) { return oops(e); }
   const who = memberOf(t.member_id);
@@ -517,7 +537,7 @@ async function openTx(id, opts = {}) {
     <div class="det-head ${t.type}"><div class="emo">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}</div>
       <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div><p>${esc(t.description)}</p></div>
     <div id="adv"></div>
-    ${t.receipt ? receiptHtml(t.receipt) : ''}
+    ${t.receipt ? receiptHtml(t.receipt) + (t.type === 'out' ? splitHtml(t.receipt.items, t.receipt.conv) : '') : ''}
     <div class="card kv">
       <div><span>Quem lançou</span><b>${esc(who.emoji)} ${esc(who.name)}</b></div>
       <div><span>Data</span><b>${dayLabel(t.date)} · ${shortDate(t.date)}</b></div>
@@ -527,6 +547,9 @@ async function openTx(id, opts = {}) {
       <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
     </div>
     <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);
+  if (t.receipt) bindSplit(el, t.receipt.items, async (conv) => {
+    try { await api(`/api/tx/${id}/split`, { method: 'PATCH', body: { conv } }); refresh(); } catch (e) { oops(e); }
+  });
   const adv = $('#adv', el);
   const ask = async () => {
     adv.innerHTML = `<div class="advice">${thinking}</div>`;
@@ -577,11 +600,14 @@ async function scanReceipt(file) {
     el.innerHTML = `<div class="grab"></div><h2>Achei ${r.items.length} itens${closeBtn}</h2>
       <div class="det-head out"><div class="emo">${emo(cat?.emoji || 'h:Invoice01')}</div><div class="val num">- ${brl(r.total)}</div><p>${esc(r.store)}${r.date ? ' · ' + shortDate(r.date) : ''}</p></div>
       ${receiptHtml(r)}
+      ${splitHtml(r.items, 'meio')}
       <button class="btn out" id="go">${ic('receipt')} Lançar ${brl(r.total)}</button>
       <p class="hint">Vira um lançamento só. Os itens ficam guardados lá dentro, com um conselho só seu.</p>`;
+    let conv = 'meio';
+    bindSplit(el, r.items, (c) => { conv = c; });
     $('#go', el).onclick = () => {
       close();
-      setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items } }), 230);
+      setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items, conv } }), 230);
     };
   } catch (e) { close(); oops(e); }
 }

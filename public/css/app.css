@@ -459,3 +459,12 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .swatches { display: flex; flex-wrap: wrap; gap: 10px; }
 .swatches button { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--line); transition: transform .2s var(--ease); }
 .swatches button.on { box-shadow: 0 0 0 2.5px var(--lav-d); transform: scale(1.08); }
+
+/* ---------- Nota: quanto conta no Viver ---------- */
+.split-box { padding: 14px; margin-bottom: 14px; background: linear-gradient(135deg, var(--butter-l), #FFF1F4); }
+.split-t { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; }
+.split-t .ix { width: 22px; height: 22px; flex: none; color: var(--butter-d); }
+.split-box small { display: block; color: var(--soft); font-weight: 700; font-size: 12.5px; margin: 6px 0 0 32px; }
+.seg3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: #fff; border-radius: 14px; }
+.seg3 button { padding: 9px 4px; border-radius: 11px; font-weight: 800; font-size: 13px; color: var(--soft); transition: all .2s var(--ease); }
+.seg3 button.on { background: var(--butter); color: var(--ink); }

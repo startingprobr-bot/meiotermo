@@ -292,7 +292,7 @@ app.post('/api/import', auth, wrap(async (req, res) => {
 
 // ---- Mês: resumo, caixinhas e lançamentos ----
 const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.category_id,t.account_id,t.member_id,t.receipt_id,
-  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account
+  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part
   FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id`;
 
 async function monthData(fid, ym) {
@@ -308,9 +308,12 @@ async function monthData(fid, ym) {
   const [[ini]] = await pool.query('SELECT COALESCE(SUM(initial),0) v FROM accounts WHERE family_id=? AND active=1', [fid]);
   s.saldo = money(+s.saldo + +ini.v); s.previsto = money(+s.previsto + +ini.v);
   const [[f]] = await pool.query('SELECT pct_essencial,pct_guardar,pct_viver,extras FROM families WHERE id=?', [fid]);
-  const [used] = await pool.query(`SELECT c.box, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
+  // a parte "viver" de uma compra (mimos da nota) sai da caixinha da categoria e entra no Viver
+  const [used] = await pool.query(`SELECT c.box, SUM(t.amount - LEAST(COALESCE(t.viver_part,0), t.amount)) v, SUM(LEAST(COALESCE(t.viver_part,0), t.amount)) vv
+    FROM txs t JOIN categories c ON c.id=t.category_id
     WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ? GROUP BY c.box`, [fid, first, last]);
   const u = Object.fromEntries(used.map(r => [r.box, +r.v]));
+  u.viver = Math.round(((u.viver || 0) + used.reduce((a, r) => a + +r.vv, 0)) * 100) / 100;
   const boxes = {};
   for (const b of ['essencial', 'guardar', 'viver']) {
     const goal = Math.round(s.entrou * f['pct_' + b]) / 100;
@@ -364,28 +367,50 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
   const n = rep.mode === 'monthly' ? Math.min(60, Math.max(2, +rep.n || 12)) : rep.mode === 'install' ? Math.min(60, Math.max(2, +rep.n || 2)) : 1;
   const group = n > 1 ? crypto.randomBytes(6).toString('hex') : null;
   let receiptId = null;
+  let viver = null;
   if (req.body.receipt?.items?.length) {
-    const r = req.body.receipt;
-    const [x] = await pool.query('INSERT INTO receipts (family_id,store,total,items) VALUES (?,?,?,?)',
-      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200))]);
+    const r = req.body.receipt, conv = CONV[r.conv] !== undefined ? r.conv : 'meio';
+    const [x] = await pool.query('INSERT INTO receipts (family_id,store,total,items,conv) VALUES (?,?,?,?,?)',
+      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200)), conv]);
     receiptId = x.insertId;
+    viver = viverPart(r.items, conv, t.amount);
   }
   // parcelado divide o valor; mensal repete o mesmo valor
   const each = rep.mode === 'install' ? Math.round(t.amount / n * 100) / 100 : t.amount;
   let firstId;
   for (let i = 0; i < n; i++) {
     const amount = rep.mode === 'install' && i === n - 1 ? Math.round((t.amount - each * (n - 1)) * 100) / 100 : each;
-    const [r] = await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,group_total,receipt_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [fid, m.id, t.type, addMonths(t.date, i), amount, t.description, t.category_id, t.account_id,
-      i === 0 ? t.paid : 0, group, group ? i + 1 : null, group ? n : null, i === 0 ? receiptId : null]);
+    const [r] = await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,group_total,receipt_id,viver_part)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [fid, m.id, t.type, addMonths(t.date, i), amount, t.description, t.category_id, t.account_id,
+      i === 0 ? t.paid : 0, group, group ? i + 1 : null, group ? n : null, i === 0 ? receiptId : null, i === 0 ? viver : null]);
     if (i === 0) firstId = r.insertId;
   }
   const [[cat]] = await pool.query('SELECT emoji FROM categories WHERE id=?', [t.category_id || 0]);
-  notifyOthers(fid, m.id, `${m.emoji} ${m.name} lançou ${t.type === 'in' ? 'uma entrada' : ''} ${cat?.emoji || ''} ${t.description} · ${brl(t.amount)}`.replace(/\s+/g, ' '), firstId)
+  const catEmoji = /^[hi]:/.test(cat?.emoji || '') ? '' : (cat?.emoji || ''); // ícone de linha não vai no texto do aviso
+  notifyOthers(fid, m.id, `${m.emoji} ${m.name} lançou ${t.type === 'in' ? 'uma entrada' : ''} ${catEmoji} ${t.description} · ${brl(t.amount)}`.replace(/\s+/g, ' '), firstId)
     .catch(console.error);
   res.json({ id: firstId });
 }));
 
+// Nota de mercado: mimos contam sempre no Viver; a conveniência conta conforme a escolha (nada, metade ou tudo)
+const CONV = { essencial: 0, meio: 0.5, viver: 1 };
+function viverPart(items, conv, amount) {
+  let mimo = 0, conven = 0;
+  for (const i of items || []) { const p = +i.price || 0; if (i.kind === 'mimo') mimo += p; else if (i.kind === 'conveniencia') conven += p; }
+  const v = Math.round((mimo + conven * (CONV[conv] ?? 0.5)) * 100) / 100;
+  return v > 0 ? Math.min(v, +amount || v) : null;
+}
+// trocar depois como a conveniência dessa nota conta
+app.patch('/api/tx/:id/split', auth, wrap(async (req, res) => {
+  const t = await ownTx(req);
+  if (!t.receipt_id) throw bad('Esse lançamento não tem nota');
+  const conv = CONV[req.body.conv] !== undefined ? req.body.conv : 'meio';
+  const [[r]] = await pool.query('SELECT items FROM receipts WHERE id=?', [t.receipt_id]);
+  const v = viverPart(JSON.parse(r.items), conv, t.amount);
+  await pool.query('UPDATE receipts SET conv=? WHERE id=?', [conv, t.receipt_id]);
+  await pool.query('UPDATE txs SET viver_part=? WHERE id=?', [v, t.id]);
+  res.json({ viver_part: v, conv });
+}));
 async function ownTx(req) {
   const [[t]] = await pool.query(`${TX_SELECT} WHERE t.id=? AND t.family_id=?`, [req.params.id, req.session.fid]);
   if (!t) throw bad('Lançamento não encontrado', 404);
@@ -394,8 +419,8 @@ async function ownTx(req) {
 app.get('/api/tx/:id', auth, wrap(async (req, res) => {
   const t = await ownTx(req);
   if (t.receipt_id) {
-    const [[r]] = await pool.query('SELECT store,total,items FROM receipts WHERE id=?', [t.receipt_id]);
-    if (r) t.receipt = { store: r.store, total: r.total, items: JSON.parse(r.items) };
+    const [[r]] = await pool.query('SELECT store,total,items,conv FROM receipts WHERE id=?', [t.receipt_id]);
+    if (r) t.receipt = { store: r.store, total: r.total, items: JSON.parse(r.items), conv: r.conv || 'essencial' };
   }
   const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, req.session.mid]);
   t.advice = a ? JSON.parse(a.body) : null;
