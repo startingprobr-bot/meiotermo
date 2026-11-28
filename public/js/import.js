@@ -70,7 +70,7 @@ function parseCSV(text) {
 // ---------- Importar ----------
 function importSheet() {
   let rows = [], flip = false;
-  const { el, close } = sheet(`<h2>Importar extrato 📥${closeBtn}</h2>
+  const { el, close } = sheet(`<h2>Importar extrato${closeBtn}</h2>
     <div id="imp">
       <p class="page-s" style="margin-top:-6px">No app do banco, procure <b>Extrato → Exportar</b> e escolha <b>OFX</b> (o melhor) ou <b>CSV</b>. Funciona com Nubank, Inter, PagBank, Itaú, Bradesco, Caixa e planilhas.</p>
       <label class="btn" style="margin-top:6px">${ic('plus')} Escolher arquivo<input type="file" id="impF" accept=".ofx,.csv,.txt,text/csv,application/x-ofx" hidden></label>
@@ -106,7 +106,7 @@ function importSheet() {
       $('#impL', el).innerHTML = rows.map((r, i) => {
         const v = sign(r), kind = v >= 0 ? 'in' : 'out', cat = S.categories.find(c => c.id === r.category_id && c.kind === kind);
         return `<div class="imp-row ${r.on ? '' : 'off'}">
-          <label class="ti tn-${tone(cat?.box, kind)}">${emo(cat?.emoji || 'i:Tag')}<select data-c="${i}" aria-label="Categoria">${opts(kind, cat?.id)}</select></label>
+          <label class="ti tn-${tone(cat?.box, kind)}">${emo(cat?.emoji || 'h:Tag01')}<select data-c="${i}" aria-label="Categoria">${opts(kind, cat?.id)}</select></label>
           <div class="mid"><b>${esc(r.description)}</b><small>${dayLabel(r.date)}${cat ? ' · ' + esc(cat.name) : ''}${r.dup ? ' · já importado' : ''}</small></div>
           <span class="num ${kind}">${v >= 0 ? '+' : '-'} ${brl(Math.abs(v))}</span>
           <input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} aria-label="Importar esta linha"></div>`;
@@ -133,7 +133,7 @@ function importSheet() {
 
 // ---------- Começar do zero: quanto tem em cada conta hoje ----------
 function initialSheet() {
-  const { el, close } = sheet(`<h2>Quanto vocês têm hoje? 💰${closeBtn}</h2>
+  const { el, close } = sheet(`<h2>Quanto vocês têm hoje?${closeBtn}</h2>
     <p class="page-s" style="margin-top:-6px">Não precisa lançar o passado. Diga quanto tem em cada conta agora e o Tindin começa daí. Cartão com fatura em aberto? Coloque com sinal de menos.</p>
     ${S.accounts.map(a => `<div class="init-row"><span class="ti tn-conta">${emo(a.emoji)}</span><b>${esc(a.name)}</b>
       <div class="init-v"><span>R$</span><input inputmode="decimal" data-a="${a.id}" value="${+a.initial ? String(a.initial).replace('.', ',') : ''}" placeholder="0,00"></div></div>`).join('')}

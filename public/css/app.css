@@ -12,7 +12,7 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--ink); font: 600 15px/1.45 Nunito, system-ui, sans-serif; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 600 15px/1.45 Nunito, 'Noto Color Emoji', system-ui, sans-serif; }
 /* App "preso" na tela: sem folga para os lados, sem quique em cima/embaixo, sem zoom de toque duplo */
 html, body { width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-behavior: none; touch-action: pan-x pan-y; }
 body { min-height: 100dvh; }
@@ -47,7 +47,7 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 .mchip.on { background: var(--ink); color: #fff; transform: scale(1.06); }
 .mchip.now:not(.on) { box-shadow: inset 0 0 0 2px var(--lav); }
 
-.grid { display: grid; gap: 16px; }
+.grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .side { display: grid; gap: 14px; }
 @media (min-width: 900px) {
   .grid { grid-template-columns: 400px 1fr; align-items: start; }
@@ -68,13 +68,14 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 .hero .row b { font-size: 18px; font-weight: 900; }
 .pill { white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px; background: rgba(255,255,255,.7); font-size: 12.5px; font-weight: 800; color: var(--soft); backdrop-filter: blur(6px); }
 
-.flow { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .flow .card { padding: 14px; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .flow .dot { width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center; flex: none; }
 .flow .in .dot { background: var(--mint-l); color: var(--mint-d); }
 .flow .out .dot { background: var(--peach-l); color: var(--peach-d); }
 .flow small { display: block; font-size: 12px; color: var(--muted); font-weight: 700; }
-.flow b { font-size: 16.5px; font-weight: 900; white-space: nowrap; }
+.flow b { font-size: clamp(13.5px, 4.1vw, 16.5px); font-weight: 900; white-space: nowrap; }
+.flow .card > div:last-child { min-width: 0; }
 .flow .in b { color: var(--mint-d); }
 .flow .out b { color: var(--peach-d); }
 
@@ -342,7 +343,7 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 .install { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 20px; text-align: left; background: linear-gradient(135deg, #EAF4FD, #F1EDFF); box-shadow: var(--shadow); animation: rise .5s var(--ease-out) both; }
 .install .ie { font-size: 28px; animation: bob 3s ease-in-out infinite; }
 .install .grow { flex: 1; } .install b { display: block; font-weight: 900; } .install small { color: var(--soft); font-weight: 700; font-size: 12.5px; }
-.install .ix { color: var(--muted); padding: 6px; display: grid; }
+.install .inst-x { color: var(--muted); padding: 6px; display: grid; }
 .stepn { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--lav-l); color: var(--lav-d) !important; font-weight: 900 !important; flex: none; }
 
 /* 👍/👎 no conselho */
@@ -428,3 +429,15 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: grid; place-items: center; color: var(--muted); border-radius: 12px; }
 .pw-eye:active { background: var(--lav-l); }
 .emo-grid button { font-size: 26px; }
+
+/* ---------- Ícones de linha no lugar dos emojis decorativos ---------- */
+.big-ic { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 22px; background: var(--lav-l); color: var(--lav-d); }
+.big-ic svg { width: 32px; height: 32px; }
+.pill svg, .tag svg, .fb-ok svg, .chip svg, .seg svg, .btn svg, .from-gal svg, .ie svg, .mgr .pen svg, #styleNow .ix, .styles .ix, .slider-t .ix, .mgr .ix, .section-t h3 svg { vertical-align: -4px; }
+.pill svg, .tag svg, .fb-ok svg, .mgr .pen svg { width: 15px; height: 15px; }
+.chip svg, .seg svg, .from-gal svg, .btn.sm svg { width: 18px; height: 18px; }
+#styleNow .ix, .slider-t .ix, .mgr > span .ix { width: 17px; height: 17px; display: inline-block; color: var(--lav-d); }
+.style-opt > span { width: 42px; height: 42px; border-radius: 14px; background: var(--lav-l); color: var(--lav-d); display: grid; place-items: center; flex: none; }
+.style-opt > span .ix { width: 24px; height: 24px; }
+.fb button svg { width: 20px; height: 20px; }
+.ie svg { width: 22px; height: 22px; }

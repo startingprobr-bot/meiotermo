@@ -29,12 +29,16 @@ dá para bater o olho e ver de onde saiu o dinheiro.
 
 Não pinte o ícone por entrada/saída nem por cor aleatória: a cor vem **só** da caixinha.
 
-### Desenho dos ícones: Iconsax
-- Pacote **Iconsax** (https://iconsax.io, licença MIT), estilo **Linear** com cantos arredondados, traço 1,5.
+### Desenho dos ícones: Hugeicons
+- Pacote **Hugeicons** (https://hugeicons.com, licença MIT), estilo de linha arredondada, traço 1,5. Tem comida, doces, igreja, pet etc.
 - O traço usa a cor escura da caixinha; o fundo do quadradinho, a cor clara.
-- No menu de baixo, a aba ativa usa a versão **Bulk** (duas tonalidades) do mesmo ícone.
-- No banco, um ícone é guardado como `i:NomeDoIcone` (ex.: `i:ShoppingCart`). Emoji continua aceito para quem preferir.
-- A lista de ícones do app fica em `public/js/icons.js` (gerada a partir do pacote `iconsax-react`).
+- **Menu de baixo** usa os desenhos próprios do app (casa, lâmpada, +, câmera, pessoa) — escolha do Bruno.
+- No banco, um ícone é guardado como `h:NomeDoIcone` (ex.: `h:IceCream01`). `i:` era o Iconsax antigo e é convertido sozinho.
+- A lista fica em `public/js/icons.js` (gerada do pacote `@hugeicons/core-free-icons`), em temas com palavras em português para a busca.
+
+### Emojis
+- **Só nos avatares** (perfil). Nada de emoji decorativo em botões, títulos ou status: lá vai ícone de linha.
+- Emojis usam a fonte **Noto Color Emoji** (Google Fonts), que não tem o contorno preto dos emojis do Windows.
 
 ## Forma e tipo
 - Fonte: **Nunito** (700 a 900). Números em `.num`.

@@ -23,10 +23,10 @@ const SCHEMA = [
   style ENUM('poupador','equilibrado','vivedor') NOT NULL DEFAULT 'equilibrado', about VARCHAR(500) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS accounts (
-  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL DEFAULT 'i:Card',
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(40) NOT NULL DEFAULT 'h:CreditCard',
   sort INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS categories (
-  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL,
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(40) NOT NULL,
   kind ENUM('in','out') NOT NULL, box VARCHAR(20) NULL,
   sort INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS receipts (
@@ -67,14 +67,14 @@ const COLUMNS = [
   ['members', 'reset_exp', 'DATETIME NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];
 
-const DEFAULT_ACCOUNTS = [['Dinheiro', 'i:Money'], ['Conta', 'i:Bank'], ['Cartão', 'i:Card'], ['Pix', 'i:Flash']];
+const DEFAULT_ACCOUNTS = [['Dinheiro', 'h:Money01'], ['Conta', 'h:Bank'], ['Cartão', 'h:CreditCard'], ['Pix', 'h:Flash']];
 const DEFAULT_CATEGORIES = [
-  ['Mercado', 'i:ShoppingCart', 'out', 'essencial'], ['Casa', 'i:Home2', 'out', 'essencial'], ['Contas', 'i:Bill', 'out', 'essencial'],
-  ['Transporte', 'i:Car', 'out', 'essencial'], ['Saúde', 'i:Health', 'out', 'essencial'], ['Educação', 'i:Book1', 'out', 'essencial'],
-  ['Lanche e delivery', 'i:Coffee', 'out', 'viver'], ['Passeio', 'i:Ticket', 'out', 'viver'], ['Compras', 'i:Bag2', 'out', 'viver'],
-  ['Presentes', 'i:Gift', 'out', 'viver'], ['Cuidados', 'i:Brush', 'out', 'viver'], ['Guardar', 'i:Strongbox2', 'out', 'guardar'],
-  ['Outros', 'i:Box', 'out', 'essencial'],
-  ['Salário', 'i:Briefcase', 'in', null], ['Extra', 'i:MagicStar', 'in', null], ['Reembolso', 'i:MoneyChange', 'in', null], ['Presente', 'i:Lovely', 'in', null],
+  ['Mercado', 'h:ShoppingCart01', 'out', 'essencial'], ['Casa', 'h:Home01', 'out', 'essencial'], ['Contas', 'h:Invoice01', 'out', 'essencial'],
+  ['Transporte', 'h:Car01', 'out', 'essencial'], ['Saúde', 'h:Pulse01', 'out', 'essencial'], ['Educação', 'h:Book02', 'out', 'essencial'],
+  ['Lanche e delivery', 'h:Coffee01', 'out', 'viver'], ['Passeio', 'h:Ticket01', 'out', 'viver'], ['Compras', 'h:ShoppingBag01', 'out', 'viver'],
+  ['Presentes', 'h:Gift', 'out', 'viver'], ['Cuidados', 'h:Brush', 'out', 'viver'], ['Guardar', 'h:PiggyBank', 'out', 'guardar'],
+  ['Outros', 'h:Package01', 'out', 'essencial'],
+  ['Salário', 'h:Briefcase01', 'in', null], ['Extra', 'h:Sparkles', 'in', null], ['Reembolso', 'h:MoneyExchange01', 'in', null], ['Presente', 'h:Favourite', 'in', null],
 ];
 
 async function seedFamily(fid) {
@@ -88,8 +88,9 @@ async function ensureDatabase() {
   await c.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME || 'meiotermo'}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await c.end();
 }
-// Ícones Iconsax no lugar dos emojis padrão antigos (o que a família trocou à mão fica como está)
-const OLD_EMOJI = {"💵":"i:Money","🏦":"i:Bank","💳":"i:Card","⚡":"i:Flash","🛒":"i:ShoppingCart","🏠":"i:Home2","💡":"i:Bill","🚗":"i:Car","💊":"i:Health","📚":"i:Book1","🍕":"i:Coffee","🎡":"i:Ticket","🛍️":"i:Bag2","🎁":"i:Gift","💅":"i:Brush","🐷":"i:Strongbox2","📦":"i:Box","💼":"i:Briefcase","✨":"i:MagicStar","↩️":"i:MoneyChange","🎀":"i:Lovely"};
+// Ícones (Hugeicons) no lugar dos emojis padrão antigos (o que a família trocou à mão fica como está)
+const OLD_EMOJI = {"💵":"h:Money01","🏦":"h:Bank","💳":"h:CreditCard","⚡":"h:Flash","🛒":"h:ShoppingCart01","🏠":"h:Home01","💡":"h:Invoice01","🚗":"h:Car01","💊":"h:Pulse01","📚":"h:Book02","🍕":"h:Coffee01","🎡":"h:Ticket01","🛍️":"h:ShoppingBag01","🎁":"h:Gift","💅":"h:Brush","🐷":"h:PiggyBank","📦":"h:Package01","💼":"h:Briefcase01","✨":"h:Sparkles","↩️":"h:MoneyExchange01","🎀":"h:Favourite"};
+const I2H = {"Money":"Money01","Bank":"Bank","Card":"CreditCard","Flash":"Flash","ShoppingCart":"ShoppingCart01","Home2":"Home01","Bill":"Invoice01","Car":"Car01","Health":"Pulse01","Book1":"Book02","Coffee":"Coffee01","Ticket":"Ticket01","Bag2":"ShoppingBag01","Gift":"Gift","Brush":"Brush","Strongbox2":"PiggyBank","Box":"Package01","Briefcase":"Briefcase01","MagicStar":"Sparkles","MoneyChange":"MoneyExchange01","Lovely":"Favourite","Tag":"Tag01","ShoppingBag":"ShoppingBag02","Shop":"Store01","Building4":"Building03","Drop":"Droplet","Wifi":"Wifi01","Mobile":"SmartPhone01","Bus":"Bus01","GasStation":"FuelStation","Airplane":"Airplane01","Routing2":"Route01","Hospital":"Hospital01","Heart":"Favourite","Teacher":"Mortarboard01","Reserve":"Restaurant01","Cake":"Cake","Glass":"GlassWater","Cup":"Award01","Music":"MusicNote01","Gameboy":"GameController01","Scissor":"Scissor01","Magicpen":"Sparkles","Pet":"PawPrint","Tree":"Plant01","Sun1":"Sun01","Happyemoji":"Smile","People":"UserGroup","Crown1":"Star","Award":"Award01","Save2":"Savings","Wallet3":"Wallet01","Moneys":"Money02","MoneyRecive":"MoneyReceive01","MoneySend":"MoneySend01","Coin1":"Coins01","DollarCircle":"Coins01","Star1":"Star","Receipt2":"Invoice01","Category2":"Tag01","Repeat":"Repeat","Calendar1":"Calendar03","Diagram":"Chart01","Weight":"Dumbbell01","Bubble":"Sparkles"};
 async function migrate() {
   for (const sql of SCHEMA) await pool.query(sql);
   for (const [t, c, def] of COLUMNS) {
@@ -99,14 +100,36 @@ async function migrate() {
   // categorias podem apontar para caixinhas novas, então box deixa de ser lista fixa
   const [[b]] = await pool.query("SELECT DATA_TYPE t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='categories' AND COLUMN_NAME='box'");
   if (b && b.t === 'enum') await pool.query('ALTER TABLE categories MODIFY box VARCHAR(20) NULL');
+  // nomes de ícone (ex.: h:GameController01) precisam de mais espaço que um emoji
+  for (const t of ['categories', 'accounts']) {
+    const [[w]] = await pool.query("SELECT CHARACTER_MAXIMUM_LENGTH n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME='emoji'", [t]);
+    if (w && w.n < 40) await pool.query(`ALTER TABLE ${t} MODIFY emoji VARCHAR(40) NOT NULL`);
+  }
   // Atenção: no MySQL (utf8mb4_unicode_ci) todo emoji "é igual" a outro emoji numa comparação comum.
   // Por isso comparamos com BINARY, byte a byte.
   if (!(await getSetting('icons_v2'))) {
-    // conserto: a primeira versão desta troca comparou sem BINARY e deixou tudo como 'i:Money'
+    // conserto: a primeira versão desta troca comparou sem BINARY e deixou tudo como 'h:Money01'
     await repairMoneyIcons();
     for (const [e, i] of Object.entries(OLD_EMOJI)) for (const t of ['categories', 'accounts'])
       await pool.query(`UPDATE ${t} SET emoji=? WHERE BINARY emoji = BINARY ?`, [i, e]);
     await setSetting('icons_v2', '1');
+  }
+  // troca de família de ícones: Iconsax (i:) → Hugeicons (h:), nas categorias, contas e caixinhas da família
+  if (!(await getSetting('icons_v3'))) {
+    for (const [i, h] of Object.entries(I2H)) for (const t of ['categories', 'accounts'])
+      await pool.query(`UPDATE ${t} SET emoji=? WHERE BINARY emoji = BINARY ?`, ['h:' + h, 'i:' + i]);
+    for (const t of ['categories', 'accounts']) await pool.query(`UPDATE ${t} SET emoji='h:Tag01' WHERE BINARY emoji LIKE 'i:%'`);
+    // emojis comuns das caixinhas da família também viram ícone de linha
+    const EXTRA_EMOJI = { '⛪': 'h:Church', '🙏': 'h:Charity', '🤲': 'h:HeartHandshake', '💜': 'h:Favourite', '🎓': 'h:Mortarboard01', '🥕': 'h:Carrot' };
+    for (const [e, h] of Object.entries(EXTRA_EMOJI)) await pool.query('UPDATE categories SET emoji=? WHERE BINARY emoji = BINARY ?', [h, e]);
+    const [fams] = await pool.query('SELECT id, extras FROM families WHERE extras IS NOT NULL');
+    for (const f of fams) {
+      try {
+        const ex = JSON.parse(f.extras).map(x => /^i:/.test(x.e || '') ? { ...x, e: 'h:' + (I2H[x.e.slice(2)] || 'Tag01') } : EXTRA_EMOJI[x.e] ? { ...x, e: EXTRA_EMOJI[x.e] } : x);
+        await pool.query('UPDATE families SET extras=? WHERE id=?', [JSON.stringify(ex), f.id]);
+      } catch {}
+    }
+    await setSetting('icons_v3', '1');
   }
 }
 // Devolve o ícone certo pelo nome (categorias e contas padrão), pela caixinha da família, ou um ícone neutro
@@ -119,13 +142,13 @@ async function repairMoneyIcons() {
   for (const f of fams) { try { for (const x of JSON.parse(f.extras || '[]')) extras[f.id + ':' + x.k] = x.e; } catch {} }
   const [cats] = await pool.query("SELECT id, family_id, name, box FROM categories WHERE BINARY emoji = 'i:Money'");
   for (const c of cats) {
-    const e = catByName[low(c.name)] || extras[c.family_id + ':' + c.box] || 'i:Tag';
+    const e = catByName[low(c.name)] || extras[c.family_id + ':' + c.box] || 'h:Tag01';
     await pool.query('UPDATE categories SET emoji=? WHERE id=?', [e, c.id]);
   }
   const [accs] = await pool.query("SELECT id, name FROM accounts WHERE BINARY emoji = 'i:Money'");
   for (const a of accs) {
     const n = low(a.name);
-    const e = accByName[n] || (/cart[aã]o|card|credito/.test(n) ? 'i:Card' : /pix/.test(n) ? 'i:Flash' : /dinheiro|carteira/.test(n) ? 'i:Money' : 'i:Bank');
+    const e = accByName[n] || (/cart[aã]o|card|credito/.test(n) ? 'h:CreditCard' : /pix/.test(n) ? 'h:Flash' : /dinheiro|carteira/.test(n) ? 'h:Money01' : 'h:Bank');
     await pool.query('UPDATE accounts SET emoji=? WHERE id=?', [e, a.id]);
   }
 }
