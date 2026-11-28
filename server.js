@@ -234,27 +234,39 @@ const GUESS_OUT = [
 ];
 const GUESS_IN = [['salario', /salario|folha|proventos/], ['reembolso', /estorno|reembolso|devolucao/]];
 
-async function guessCategories(fid, rows) {
+// detail: devolve { category_id, source } e não cai em "Outros" quando não sabe (usado na sugestão ao digitar)
+async function guessCategories(fid, rows, { detail = false } = {}) {
   const [cats] = await pool.query('SELECT id,name,kind FROM categories WHERE family_id=? AND active=1', [fid]);
   const [hist] = await pool.query('SELECT description d, category_id c FROM txs WHERE family_id=? AND category_id IS NOT NULL ORDER BY id DESC LIMIT 3000', [fid]);
   const seen = new Map(); for (const h of hist) { const k = norm(h.d); if (!seen.has(k)) seen.set(k, h.c); }
   const byName = (kind, n) => cats.find(c => c.kind === kind && norm(c.name) === n)?.id;
-  const unsure = [];
+  const okKind = (c, kind) => cats.some(x => x.id === c && x.kind === kind);
+  const unsure = [], src = [];
   const out = rows.map((r, i) => {
     const kind = r.amount >= 0 ? 'in' : 'out', d = norm(r.description);
     let c = seen.get(d); // 1) já lançaram algo com esse nome antes
-    if (c && !cats.some(x => x.id === c && x.kind === kind)) c = null;
-    c ||= cats.find(x => x.kind === kind && norm(x.name).length >= 4 && d.includes(norm(x.name)))?.id; // 2) nome da categoria aparece
-    if (!c) for (const [n, re] of kind === 'in' ? GUESS_IN : GUESS_OUT) if (re.test(d) && (c = byName(kind, n))) break; // 3) palavras conhecidas
+    if (c && !okKind(c, kind)) c = null;
+    if (!c && detail && d.length >= 4) // 1b) ao digitar: "pastel da feira" lembra de "pastel"
+      for (const [k, v] of seen) if (k.length >= 4 && (d.startsWith(k) || k.startsWith(d)) && okKind(v, kind)) { c = v; break; }
+    if (c) src[i] = 'memoria';
+    if (!c && (c = cats.find(x => x.kind === kind && norm(x.name).length >= 4 && d.includes(norm(x.name)))?.id)) src[i] = 'nome'; // 2) nome da categoria aparece
+    if (!c) for (const [n, re] of kind === 'in' ? GUESS_IN : GUESS_OUT) if (re.test(d) && (c = byName(kind, n))) { src[i] = 'palavra'; break; } // 3) palavras conhecidas
     if (!c) unsure.push({ i, d: r.description, kind });
-    return c || byName(kind, kind === 'in' ? 'extra' : 'outros') || null;
+    return c || (detail ? null : byName(kind, kind === 'in' ? 'extra' : 'outros') || null);
   });
   if (unsure.length && ai.enabled()) { // 4) o GPT ajuda com o que sobrou
     const names = await ai.categorize(unsure.slice(0, 150), cats).catch(() => ({}));
-    for (const u of unsure) { const id = names[u.i] && cats.find(c => c.kind === u.kind && norm(c.name) === norm(names[u.i]))?.id; if (id) out[u.i] = id; }
+    for (const u of unsure) { const id = names[u.i] && cats.find(c => c.kind === u.kind && norm(c.name) === norm(names[u.i]))?.id; if (id) { out[u.i] = id; src[u.i] = 'ia'; } }
   }
-  return out;
+  return detail ? out.map((c, i) => ({ category_id: c, source: c ? src[i] : null })) : out;
 }
+// Sugestão de categoria enquanto a pessoa digita "O que foi?": memória da família primeiro, IA por último
+app.post('/api/suggest', auth, wrap(async (req, res) => {
+  const d = String(req.body.d || '').trim().slice(0, 120), kind = req.body.kind === 'in' ? 'in' : 'out';
+  if (d.length < 3) return res.json({ category_id: null });
+  const [r] = await guessCategories(req.session.fid, [{ description: d, amount: kind === 'in' ? 1 : -1 }], { detail: true });
+  res.json(r);
+}));
 const cleanRows = (rows) => (Array.isArray(rows) ? rows : []).slice(0, 1500).map(r => ({
   date: /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : null, amount: money(r.amount),
   description: String(r.description || '').trim().slice(0, 120) || 'Sem descrição', ext: String(r.ext || '').slice(0, 200),
@@ -447,6 +459,39 @@ app.patch('/api/tx/:id/paid', auth, wrap(async (req, res) => {
   const t = await ownTx(req);
   await pool.query('UPDATE txs SET paid=? WHERE id=?', [t.paid ? 0 : 1, t.id]);
   res.json({ paid: !t.paid });
+}));
+// Ajustes em massa: mudar data, conta, categoria, situação ou apagar vários de uma vez
+app.post('/api/tx/bulk', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, { action, value } = req.body;
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Boolean).slice(0, 1000);
+  if (!ids.length) throw bad('Escolha pelo menos um lançamento');
+  const [rows] = await pool.query('SELECT id,receipt_id FROM txs WHERE family_id=? AND id IN (?)', [fid, ids]);
+  const own = rows.map(r => r.id);
+  if (!own.length) throw bad('Lançamentos não encontrados');
+  let n = own.length;
+  if (action === 'delete') {
+    await pool.query('DELETE FROM txs WHERE id IN (?)', [own]);
+    await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [own]);
+    const rec = rows.map(r => r.receipt_id).filter(Boolean);
+    if (rec.length) await pool.query('DELETE FROM receipts WHERE id IN (?) AND id NOT IN (SELECT receipt_id FROM txs WHERE receipt_id IS NOT NULL)', [rec]);
+  } else if (action === 'date') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) throw bad('Data inválida');
+    await pool.query('UPDATE txs SET date=? WHERE id IN (?)', [value, own]);
+  } else if (action === 'account') {
+    const [[a]] = await pool.query('SELECT id FROM accounts WHERE id=? AND family_id=?', [+value || 0, fid]);
+    if (!a) throw bad('Conta não encontrada');
+    await pool.query('UPDATE txs SET account_id=? WHERE id IN (?)', [a.id, own]);
+  } else if (action === 'category') {
+    const [[c]] = await pool.query('SELECT id,kind FROM categories WHERE id=? AND family_id=?', [+value || 0, fid]);
+    if (!c) throw bad('Categoria não encontrada');
+    // categoria de saída só vale para saídas (e de entrada só para entradas)
+    const [r] = await pool.query('UPDATE txs SET category_id=? WHERE id IN (?) AND type=?', [c.id, own, c.kind]);
+    n = r.affectedRows;
+    await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [own]);
+  } else if (action === 'paid') {
+    await pool.query('UPDATE txs SET paid=? WHERE id IN (?)', [value ? 1 : 0, own]);
+  } else throw bad('Ação desconhecida');
+  res.json({ ok: true, n, total: own.length });
 }));
 app.delete('/api/tx/:id', auth, wrap(async (req, res) => {
   const t = await ownTx(req);

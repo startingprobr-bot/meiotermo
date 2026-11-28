@@ -209,7 +209,7 @@ function renderShell() {
   ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); });
 }
 function go(tab) {
-  S.tab = tab;
+  S.tab = tab; if (S.sel) endSelect();
   $$('.nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   scrollTo({ top: 0 });
   if (tab === 'home') renderHome(); else if (tab === 'tips') renderTips(); else renderMe();
@@ -250,7 +250,8 @@ function renderHome() {
       <div class="boxes" id="boxes"></div>
     </section>
     <section>
-      <div class="section-t"><h3>Lançamentos</h3><span id="count" style="color:var(--muted);font-weight:800;font-size:13px"></span></div>
+      <div class="section-t"><h3>Lançamentos</h3><span class="grow"></span><span id="count" style="color:var(--muted);font-weight:800;font-size:13px"></span>
+        <button class="sel-btn" id="selB" aria-label="Selecionar vários">${ic('check')} <span>Selecionar</span></button></div>
       <div id="feed"><div class="card list"><div class="empty"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
     </section>
   </div>`;
@@ -261,6 +262,8 @@ function renderHome() {
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
   $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
+  $('#selB').onclick = () => { Sound.play('tap'); S.sel ? endSelect() : startSelect(); };
+  S.sel = null; $('.bulk')?.remove(); $('.nav')?.classList.remove('hide');
   $('#inst').classList.toggle('hide', installed() || localStorage.getItem('mt-install') === 'later');
   $('#inst').onclick = (e) => { if (e.target.closest('#instX')) { localStorage.setItem('mt-install', 'later'); $('#inst').remove(); return; } installApp(); };
   loadMonth();
@@ -333,12 +336,91 @@ function renderBoxes(boxes, income) {
 function txRow(t, i = 0) {
   const who = memberOf(t.member_id);
   return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
-    <div class="emo tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
+    <span class="tick">${ic('check')}</span><div class="emo tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
     <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
       ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
 }
-function bindRows(root) { $$('.tx', root).forEach(b => b.onclick = () => { Sound.play('tap'); openTx(+b.dataset.id); }); }
+function bindRows(root) {
+  $$('.tx', root).forEach(b => b.onclick = () => {
+    Sound.play('tap');
+    if (!S.sel || !b.closest('#feed')) return openTx(+b.dataset.id);
+    const id = +b.dataset.id; S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); vibrate(6); paintSelect();
+  });
+}
+
+// ---------- Ajustes em massa ----------
+// O ícone "Selecionar" liga o modo; aí cada toque marca/desmarca e a barra de baixo mostra as opções.
+function startSelect() {
+  S.sel = new Set();
+  $('.nav')?.classList.add('hide');
+  const bar = document.createElement('div');
+  bar.className = 'bulk';
+  bar.innerHTML = `<div class="bulk-h"><b id="selN"></b><button id="selAll">Marcar todos</button><button class="icon-btn" id="selX" aria-label="Sair da seleção">${ic('x')}</button></div>
+    <div class="bulk-a">
+      <button data-a="date">${ic('calendar')}<span>Data</span></button><button data-a="account">${ic('wallet')}<span>Conta</span></button>
+      <button data-a="category">${emo("h:Tag01")}<span>Categoria</span></button><button data-a="paid">${ic('check')}<span>Pago</span></button>
+      <button data-a="delete" class="del">${ic('trash')}<span>Apagar</span></button></div>`;
+  document.body.append(bar);
+  $('#selX', bar).onclick = () => { Sound.play('tap'); endSelect(); };
+  $('#selAll', bar).onclick = () => {
+    const all = (S.data?.txs || []).map(t => t.id);
+    S.sel = new Set(S.sel.size === all.length ? [] : all); Sound.play('tap'); paintSelect();
+  };
+  $$('.bulk-a button', bar).forEach(b => b.onclick = () => bulkAction(b.dataset.a, b));
+  paintSelect();
+}
+function endSelect() {
+  S.sel = null; $('.bulk')?.remove(); $('.nav')?.classList.remove('hide');
+  $('#feed')?.classList.remove('selecting'); $$('#feed .tx.sel').forEach(x => x.classList.remove('sel'));
+  $('#selB')?.classList.remove('on');
+}
+function paintSelect() {
+  if (!S.sel) return;
+  $('#feed')?.classList.add('selecting'); $('#selB')?.classList.add('on');
+  $$('#feed .tx').forEach(x => x.classList.toggle('sel', S.sel.has(+x.dataset.id)));
+  const n = S.sel.size, all = (S.data?.txs || []).length;
+  $('#selN').textContent = n ? `${n} ${n === 1 ? 'selecionado' : 'selecionados'}` : 'Toque nos lançamentos';
+  $('#selAll').textContent = n && n === all ? 'Desmarcar' : 'Marcar todos';
+  $$('.bulk-a button').forEach(b => { b.disabled = !n; });
+  const d = $('.bulk-a .del'); if (d) { d.classList.remove('sure'); d.querySelector('span').textContent = 'Apagar'; }
+}
+async function bulkSend(action, value) {
+  const ids = [...S.sel];
+  try {
+    const r = await api('/api/tx/bulk', { body: { ids, action, value } });
+    Sound.play(action === 'delete' ? 'del' : 'save'); vibrate(10);
+    const msg = { delete: 'apagados', date: 'com a data nova', account: 'com a conta nova', category: 'com a categoria nova', paid: 'atualizados' }[action];
+    toast(`${ic('check')} ${r.n} ${r.n === 1 ? 'lançamento' : 'lançamentos'} ${msg}` + (r.n < r.total ? ` (${r.total - r.n} de outro tipo ficaram como estavam)` : ''));
+    endSelect(); loadMonth();
+    return true;
+  } catch (e) { oops(e); return false; }
+}
+function bulkAction(a, btn) {
+  if (!S.sel?.size) return;
+  Sound.play('tap');
+  const n = S.sel.size, txs = (S.data?.txs || []).filter(t => S.sel.has(t.id));
+  if (a === 'delete') { // sem janela de pergunta: o primeiro toque arma, o segundo apaga
+    if (!btn.classList.contains('sure')) { btn.classList.add('sure'); btn.querySelector('span').textContent = `Apagar ${n}?`; vibrate(12); return; }
+    return bulkSend('delete');
+  }
+  const head = `<h2>${{ date: 'Mudar a data', account: 'Mudar a conta', category: 'Mudar a categoria', paid: 'Situação' }[a]}${closeBtn}</h2><p class="page-s" style="margin-top:-8px">${n} ${n === 1 ? 'lançamento selecionado' : 'lançamentos selecionados'}</p>`;
+  if (a === 'date') {
+    const hoje = todayStr();
+    const { el, close } = sheet(`${head}<div class="chips" style="margin-bottom:12px"><button class="chip" data-d="${hoje}">Hoje</button><button class="chip" data-d="${shiftDay(hoje, -1)}">Ontem</button></div>
+      <input type="date" id="bd" value="${txs[0]?.date || hoje}"><button class="btn" id="bgo" style="margin-top:14px">Mudar a data</button>`);
+    $$('[data-d]', el).forEach(b => b.onclick = () => { $('#bd', el).value = b.dataset.d; Sound.play('tap'); });
+    $('#bgo', el).onclick = async () => { if (await bulkSend('date', $('#bd', el).value)) close(); };
+  } else if (a === 'account' || a === 'category') {
+    const kinds = [...new Set(txs.map(t => t.type))];
+    const { el, close } = sheet(`${head}${a === 'category' && kinds.length > 1 ? '<p class="hint" style="text-align:left;margin-top:0">Tem entradas e saídas juntas: a categoria vale só para as do mesmo tipo.</p>' : ''}<div id="bdd"></div>`);
+    dropSel($('#bdd', el), { items: a === 'account' ? accItems() : catItems(kinds.sort().reverse()), open: true,
+      placeholder: a === 'account' ? 'Escolha a conta' : 'Escolha a categoria', onChange: async (id) => { if (await bulkSend(a, id)) close(); } });
+  } else if (a === 'paid') {
+    const { el, close } = sheet(`${head}<div class="btns"><button class="btn ghost" data-p="1">${ic('check')} Pago</button><button class="btn ghost" data-p="0">${ic('clock')} A pagar</button></div>`);
+    $$('[data-p]', el).forEach(b => b.onclick = async () => { if (await bulkSend('paid', b.dataset.p === '1')) close(); });
+  }
+}
 function renderFeed(txs) {
   $('#count').textContent = txs.length ? `${txs.length} ${txs.length === 1 ? 'item' : 'itens'}` : '';
   if (!txs.length) {
@@ -355,6 +437,39 @@ function renderFeed(txs) {
     return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${list.map(t => txRow(t, i++)).join('')}`;
   }).join('')}</div>`;
   bindRows($('#feed'));
+  if (S.sel) { S.sel = new Set([...S.sel].filter(id => txs.some(t => t.id === id))); paintSelect(); }
+}
+
+// ---------- Lista suspensa com busca (categoria, conta) ----------
+const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const catItems = (kinds) => kinds.flatMap(k => catGroups(k).flatMap(g => g.cats.map(c => ({ id: c.id, label: c.name, icon: emo(c.emoji), tone: g.cls,
+  group: k === 'in' ? 'Entradas' : g.name, hint: k === 'in' ? 'entrada' : `caixinha ${g.name}` }))));
+const accItems = () => S.accounts.map(a => ({ id: a.id, label: a.name, icon: emo(a.emoji), tone: 'conta', hint: `saldo ${brl(a.balance || 0)}` }));
+// Abre dentro da própria folha (sem janela por cima). open: já começa aberta (usado nos ajustes em massa).
+function dropSel(host, { items, value = null, placeholder = 'Escolher', onChange, open = false }) {
+  let cur = value;
+  host.classList.add('dd');
+  host.innerHTML = `<button type="button" class="dd-btn"></button><div class="dd-pop hide"><label class="dd-q">${ic('search')}<input placeholder="Buscar…" aria-label="Buscar"></label><div class="dd-list"></div></div>`;
+  const btn = $('.dd-btn', host), pop = $('.dd-pop', host), list = $('.dd-list', host), q = $('.dd-q input', host);
+  const paintBtn = () => {
+    const it = items.find(i => i.id === cur);
+    btn.innerHTML = (it ? `<span class="dd-ic tn-${it.tone}">${it.icon}</span><span class="dd-t"><b>${esc(it.label)}</b>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</span>`
+      : `<span class="dd-t"><b class="ph">${esc(placeholder)}</b></span>`) + `<span class="dd-chev">${ic('right')}</span>`;
+  };
+  const paintList = () => {
+    const k = fold(q.value); let lastG = null;
+    const its = items.filter(i => !k || fold(i.label).includes(k) || fold(i.group).includes(k));
+    list.innerHTML = its.map(i => {
+      const h = i.group && i.group !== lastG ? `<div class="dd-g">${esc(i.group)}</div>` : ''; lastG = i.group;
+      return `${h}<button type="button" class="dd-it ${i.id === cur ? 'on' : ''}" data-id="${i.id}"><span class="dd-ic tn-${i.tone}">${i.icon}</span><span class="grow">${esc(i.label)}</span>${i.id === cur ? ic('check') : ''}</button>`;
+    }).join('') || '<div class="dd-none">Nada encontrado</div>';
+    $$('.dd-it', list).forEach(b => b.onclick = () => { cur = +b.dataset.id; Sound.play('tap'); vibrate(6); paintBtn(); toggle(open); onChange?.(cur); });
+  };
+  const toggle = (on) => { pop.classList.toggle('hide', !on); host.classList.toggle('open', on); if (on) { q.value = ''; paintList(); } };
+  btn.onclick = () => { Sound.play('tap'); toggle(pop.classList.contains('hide')); };
+  q.oninput = paintList;
+  paintBtn(); if (open) toggle(true);
+  return { get: () => cur, set(id) { cur = id; paintBtn(); if (!pop.classList.contains('hide')) paintList(); }, setItems(its) { items = its; if (!items.some(i => i.id === cur)) cur = null; paintBtn(); } };
 }
 
 // ---------- Lançar / editar ----------
@@ -366,18 +481,20 @@ function txForm(t = null, preset = {}) {
     description: t?.description || preset.description || '', repeat: 'once', n: 12,
   };
   const receipt = preset.receipt || null;
-  // Formulário compacto: valor em cima, categorias numa faixa que desliza de lado, o resto em linhas curtas.
+  // Formulário compacto: valor, o que foi (sugere a categoria), categoria e conta em listas com busca.
   const { el, close } = sheet(`<div class="txf"><h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
     <div class="seg ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button></div>
-    <div class="amount ${f.type}" id="amt"><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
+    <div class="amount ${f.type}" id="amt"><small id="amtT" class="hide">valor de cada parcela</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <input id="desc" class="desc" maxlength="120" placeholder="O que foi? Ex.: Feira do sábado" aria-label="O que foi?" value="${esc(f.description)}">
-    <div class="frow-t"><span>Categoria</span><small id="catBox"></small></div>
-    <div id="cats" class="cat-strip"></div>
+    <div class="frow-t"><span>Categoria</span><small id="sugT"></small></div>
+    <div id="cats"></div>
     <div class="frow"><label>Quando</label><div class="chips" id="dates"></div></div>
-    <div class="frow"><label>Conta</label><div class="chips" id="accs"></div></div>
-    ${t ? '' : `<div class="frow"><label>Repetir</label><div class="chips" id="rep">
-      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div></div>
-      <div id="repN" class="frow hide"><label></label><div class="rep-n"><input id="n" type="number" min="2" max="60" value="12"><span id="repT"></span></div></div>`}
+    <div id="accs"></div>
+    ${t ? '' : `<div class="chips frow-c" id="rep">
+      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div>
+      <div id="repN" class="rep-box hide"><div class="rep-n"><input id="n" type="number" min="2" max="60" value="12" aria-label="Quantidade"><span id="repL"></span></div>
+        <div class="seg2 hide" id="per"><button data-p="parcela" class="on">Valor de cada parcela</button><button data-p="total">Valor total</button></div>
+        <div class="rep-t" id="repT"></div></div>`}
     <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
     ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
     <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
@@ -386,19 +503,7 @@ function txForm(t = null, preset = {}) {
   const paint = () => {
     $('#seg', el).className = `seg ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
     $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
-    const cats = S.categories.filter(c => c.kind === f.type);
-    if (!cats.some(c => c.id === f.category_id)) f.category_id = null;
-    // todas numa faixa só, na ordem das caixinhas; a cor do ícone mostra a caixinha
-    $('#cats', el).innerHTML = catGroups(f.type).flatMap(g => g.cats.map(c =>
-      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}" data-g="${esc(g.name || '')}"><span class="tn-${g.cls}">${emo(c.emoji)}</span>${esc(c.name)}</button>`)).join('');
-    const boxT = () => { const b = $('#cats .cat.on', el); $('#catBox', el).textContent = b?.dataset.g ? `conta na caixinha ${b.dataset.g}` : ''; };
-    $$('#cats .cat', el).forEach(b => b.onclick = () => {
-      f.category_id = +b.dataset.c; Sound.play('tap'); vibrate(6);
-      $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b)); boxT();
-    });
-    boxT();
-    const on = $('#cats .cat.on', el), strip = $('#cats', el); // a escolhida fica visível, sem rolar a folha
-    if (on) strip.scrollLeft = on.offsetLeft - strip.clientWidth / 2 + on.clientWidth / 2;
+    catDD.setItems(catItems([f.type])); f.category_id = catDD.get();
     $('#paidT', el).textContent = f.paid ? (f.type === 'in' ? 'O dinheiro já caiu' : 'Já saiu da conta') : (f.type === 'in' ? 'Ainda vai entrar' : 'Fica em "a pagar"');
     $('#save', el).className = `btn ${f.type}`;
     $('#save', el).innerHTML = t ? 'Salvar alterações' : f.type === 'in' ? `${ic('in')} Lançar entrada` : `${ic('out')} Lançar saída`;
@@ -410,17 +515,45 @@ function txForm(t = null, preset = {}) {
     $$('#dates [data-d]', el).forEach(b => b.onclick = () => { f.date = b.dataset.d; Sound.play('tap'); paintDates(); });
     $('#dpick', el).onchange = (e) => { if (e.target.value) { f.date = e.target.value; paintDates(); } };
   };
-  $('#accs', el).innerHTML = S.accounts.map(a => `<button class="chip ${a.id === f.account_id ? 'on' : ''}" data-a="${a.id}">${emo(a.emoji)} ${esc(a.name)}</button>`).join('');
-  $$('#accs .chip', el).forEach(b => b.onclick = () => { f.account_id = +b.dataset.a; Sound.play('tap'); $$('#accs .chip', el).forEach(x => x.classList.toggle('on', x === b)); });
-  $$('#seg button', el).forEach(b => b.onclick = () => { if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); paint(); });
-  val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
+  // categoria escolhida à mão não é trocada pela sugestão
+  let manual = !!f.category_id, sugTimer;
+  const sugT = (txt) => { $('#sugT', el).innerHTML = txt ? `${ic('spark')} ${txt}` : ''; };
+  const catDD = dropSel($('#cats', el), { items: catItems([f.type]), value: f.category_id, placeholder: 'Escolher categoria',
+    onChange: (id) => { f.category_id = id; manual = true; sugT(''); } });
+  dropSel($('#accs', el), { items: accItems(), value: f.account_id, placeholder: 'Escolher conta', onChange: (id) => { f.account_id = id; } });
+  const SRC = { memoria: 'sugerida pela memória', nome: 'sugerida pelo nome', palavra: 'sugerida pelo nome', ia: 'sugerida pela IA' };
+  $('#desc', el).oninput = (e) => {
+    clearTimeout(sugTimer); if (manual) return;
+    const d = e.target.value.trim(); if (d.length < 3) return;
+    sugTimer = setTimeout(async () => {
+      try {
+        const r = await api('/api/suggest', { body: { d, kind: f.type } });
+        if (manual || !r.category_id || $('#desc', el).value.trim() !== d) return;
+        f.category_id = r.category_id; catDD.set(r.category_id); sugT(SRC[r.source] || 'sugerida');
+      } catch { /* sem sugestão, tudo bem */ }
+    }, 450);
+  };
+  $$('#seg button', el).forEach(b => b.onclick = () => { if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); if (!manual) sugT(''); paint(); });
+  val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); repT(); };
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
-  const repT = () => { const n = +$('#n', el).value || 2; $('#repT', el).textContent = f.repeat === 'install' ? `parcelas de ${brl(f.cents / 100 / n)}` : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`; };
+  // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total
+  f.per = 'parcela';
+  const total = () => f.repeat === 'install' && f.per === 'parcela' ? f.cents * (+$('#n', el)?.value || 2) : f.cents;
+  function repT() {
+    if (!$('#repT', el)) return;
+    const n = Math.max(2, +$('#n', el).value || 2), inst = f.repeat === 'install';
+    $('#repL', el).textContent = inst ? 'parcelas' : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`;
+    $('#per', el).classList.toggle('hide', !inst);
+    $('#amtT', el).classList.toggle('hide', !(inst && f.per === 'parcela'));
+    $('#repT', el).innerHTML = !inst ? '' : f.per === 'parcela'
+      ? `${n}x de ${brl(f.cents / 100)} = <b>${brl(total() / 100)}</b> no total` : `${n}x de <b>${brl(f.cents / 100 / n)}</b>`;
+  }
+  $$('#per button', el).forEach(b => b.onclick = () => { f.per = b.dataset.p; Sound.play('tap'); $$('#per button', el).forEach(x => x.classList.toggle('on', x === b)); repT(); });
   $$('#rep .chip', el).forEach(b => b.onclick = () => {
     f.repeat = b.dataset.r; Sound.play('tap');
     $$('#rep .chip', el).forEach(x => x.classList.toggle('on', x === b));
@@ -434,7 +567,7 @@ function txForm(t = null, preset = {}) {
   $('#save', el).onclick = async (e) => {
     if (!f.cents) { val.focus(); toast('💭 Qual foi o valor?'); return; }
     const btn = e.currentTarget; btn.disabled = true;
-    const body = { type: f.type, amount: f.cents / 100, date: f.date, category_id: f.category_id, account_id: f.account_id, paid: f.paid,
+    const body = { type: f.type, amount: total() / 100, date: f.date, category_id: f.category_id, account_id: f.account_id, paid: f.paid,
       description: $('#desc', el).value, repeat: { mode: f.repeat, n: +$('#n', el)?.value }, receipt, scope };
     try {
       const r = await api(t ? `/api/tx/${t.id}` : '/api/tx', { method: t ? 'PUT' : 'POST', body });
@@ -586,11 +719,14 @@ async function openTx(id, opts = {}) {
     catch (err) { oops(err); }
   };
   $('#ed', el).onclick = () => { close(); setTimeout(() => txForm(t), 230); };
-  $('#dl', el).onclick = async () => {
-    let scope = '';
-    if (t.group_id) { const all = confirm('Apagar também as próximas repetições?\n\nOK = esta e as próximas · Cancelar = só esta'); scope = all ? '?scope=next' : ''; }
-    else if (!confirm('Apagar este lançamento?')) return;
-    try { await api(`/api/tx/${id}${scope}`, { method: 'DELETE' }); Sound.play('del'); close(); refresh(); } catch (err) { oops(err); }
+  // Apaga direto, sem pergunta. Se faz parte de parcelas/repetições, os botões viram "só esta" e "esta e as próximas".
+  const del = async (scope = '') => {
+    try { await api(`/api/tx/${id}${scope}`, { method: 'DELETE' }); Sound.play('del'); close(); refresh(); toast(`${ic('trash')} Apagado`); } catch (err) { oops(err); }
+  };
+  $('#dl', el).onclick = (e) => {
+    if (!t.group_id) return del();
+    e.currentTarget.parentElement.innerHTML = `<button class="btn danger" id="dl1">Apagar só esta</button><button class="btn danger" id="dlN">Esta e as próximas</button>`;
+    $('#dl1', el).onclick = () => del(); $('#dlN', el).onclick = () => del('?scope=next');
   };
 }
 const refresh = () => { if (S.tab === 'home') loadMonth(); };
