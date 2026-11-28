@@ -13,7 +13,9 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font: 600 15px/1.45 Nunito, system-ui, sans-serif; }
-body { min-height: 100dvh; overscroll-behavior-y: none; }
+/* App "preso" na tela: sem folga para os lados, sem quique em cima/embaixo, sem zoom de toque duplo */
+html, body { width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-behavior: none; touch-action: pan-x pan-y; }
+body { min-height: 100dvh; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
 input, select, textarea { border: 1.5px solid var(--line); background: #fff; border-radius: 14px; padding: 12px 14px; width: 100%; outline: none; transition: border-color .2s, box-shadow .2s; }
@@ -139,7 +141,7 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 @keyframes bob { 50% { transform: translateY(-8px) rotate(-6deg); } }
 
 /* ---------- Barra de baixo ---------- */
-.nav { position: fixed; left: 50%; bottom: calc(14px + var(--safe-b)); transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 4px; padding: 8px; background: rgba(255,255,255,.88); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-radius: 28px; box-shadow: 0 10px 40px rgba(59,53,82,.14); }
+.nav { position: fixed; left: 50%; bottom: max(12px, calc(8px + var(--safe-b))); transform: translateX(-50%); will-change: transform; z-index: 20; display: flex; align-items: center; gap: 4px; padding: 8px; background: rgba(255,255,255,.88); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-radius: 28px; box-shadow: 0 10px 40px rgba(59,53,82,.14); }
 .nav button { width: 54px; height: 48px; border-radius: 18px; display: grid; place-items: center; color: var(--muted); transition: all .25s var(--ease); position: relative; }
 .nav button.on { color: var(--lav-d); background: var(--lav-l); }
 .nav button .badge { position: absolute; top: 8px; right: 11px; width: 9px; height: 9px; border-radius: 50%; background: var(--peach-d); box-shadow: 0 0 0 2px #fff; }
