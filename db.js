@@ -51,6 +51,15 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, endpoint VARCHAR(600) NOT NULL,
   p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, UNIQUE KEY u (endpoint(255)), INDEX(member_id))`,
 `CREATE TABLE IF NOT EXISTS settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL)`,
+// 👍/👎 nos conselhos: a IA lê os últimos para aprender o jeito de cada um
+`CREATE TABLE IF NOT EXISTS feedback (
+  id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, tx_id INT NOT NULL, rating TINYINT NOT NULL,
+  reason VARCHAR(300) NULL, advice_title VARCHAR(80) NULL, advice_text VARCHAR(500) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(member_id), INDEX(tx_id))`,
+];
+// Colunas novas em tabelas que já existem no servidor
+const COLUMNS = [
+  ['families', 'about', 'TEXT NULL'], // "Nossa casa": quantas pessoas, crianças, rotina de compras
 ];
 
 const DEFAULT_ACCOUNTS = [['Dinheiro', '💵'], ['Conta', '🏦'], ['Cartão', '💳'], ['Pix', '⚡']];
@@ -74,7 +83,13 @@ async function ensureDatabase() {
   await c.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME || 'meiotermo'}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await c.end();
 }
-async function migrate() { for (const sql of SCHEMA) await pool.query(sql); }
+async function migrate() {
+  for (const sql of SCHEMA) await pool.query(sql);
+  for (const [t, c, def] of COLUMNS) {
+    const [[x]] = await pool.query('SELECT COUNT(*) n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [t, c]);
+    if (!x.n) await pool.query(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
+  }
+}
 
 async function getSetting(k) { const [[r]] = await pool.query('SELECT v FROM settings WHERE k=?', [k]); return r ? r.v : null; }
 async function setSetting(k, v) { await pool.query('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, v]); }

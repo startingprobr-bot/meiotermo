@@ -180,11 +180,13 @@ function renderShell() {
     <button class="cam" id="cam" aria-label="Ler nota fiscal">${ic('cam')}</button>
     <button data-tab="me" aria-label="Eu">${ic('user')}</button>
   </nav>
-  <input type="file" accept="image/*" id="camInput" hidden>`;
+  <input type="file" accept="image/*" capture="environment" id="camInput" hidden>
+  <input type="file" accept="image/*" id="galInput" hidden>`;
   $$('.nav [data-tab]').forEach(b => b.onclick = () => { Sound.play('tap'); go(b.dataset.tab); });
   $('#plus').onclick = () => { Sound.play('pop'); txForm(); };
+  // câmera abre direto (capture); a galeria fica como opção na tela de novo lançamento
   $('#cam').onclick = () => { Sound.play('tap'); $('#camInput').click(); };
-  $('#camInput').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); };
+  ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); });
 }
 function go(tab) {
   S.tab = tab;
@@ -310,6 +312,7 @@ function txForm(t = null, preset = {}) {
   };
   const receipt = preset.receipt || null;
   const { el, close } = sheet(`<h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota 🧾' : 'Novo lançamento'}${closeBtn}</h2>
+    ${t || receipt ? '' : `<button class="from-gal" id="gal">🖼️ Tem a foto de uma nota? <b>Ler da galeria</b></button>`}
     <div class="seg ${f.type}" id="seg"><button data-t="out">💸 Saiu</button><button data-t="in">💰 Entrou</button></div>
     <div class="amount ${f.type}" id="amt"><small>Valor</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <div class="field"><label>Categoria</label><div class="cats" id="cats"></div></div>
@@ -350,6 +353,7 @@ function txForm(t = null, preset = {}) {
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
+  $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
   const repT = () => { const n = +$('#n', el).value || 2; $('#repT', el).textContent = f.repeat === 'install' ? `parcelas de ${brl(f.cents / 100 / n)}` : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`; };
@@ -388,6 +392,43 @@ function adviceHtml(a) {
     <div class="priv">${ic('lock')} Só você vê este conselho</div>`;
 }
 const thinking = `<div class="thinking"><span class="dots"><i></i><i></i><i></i></span> O Meio-Termo está pensando em você…</div>`;
+
+// Conselho + 👍/👎. No 👎 a pessoa pode contar o porquê (opcional) e pedir outro.
+const REASONS = ['Não é a nossa realidade', 'Soou como cobrança', 'Já sei disso', 'Não faz sentido aqui'];
+function mountAdvice(box, txId, a, { openDislike = false } = {}) {
+  const fbRow = (r) => `<div class="fb">${r > 0 ? '<span class="fb-ok">💜 Que bom que ajudou!</span>' : r < 0 ? '<span class="fb-ok">🙏 Anotado, vou melhorar</span>' :
+    `<span>Esse conselho ajudou?</span><button data-r="1" aria-label="Gostei">👍</button><button data-r="-1" aria-label="Não gostei">👎</button>`}</div>`;
+  const paint = () => {
+    box.innerHTML = `<div class="advice">${adviceHtml(a)}${fbRow(a.rating || 0)}<div class="fb-form"></div></div>`;
+    $$('.fb button', box).forEach(b => b.onclick = (e) => { e.stopPropagation(); +b.dataset.r > 0 ? rate(1) : dislike(); });
+  };
+  const rate = async (r, reason = '', again = false) => {
+    try {
+      await api(`/api/tx/${txId}/feedback`, { body: { rating: r, reason } });
+      a.rating = r; Sound.play(r > 0 ? 'save' : 'tap'); vibrate(10);
+      if (!again) return paint();
+      box.innerHTML = `<div class="advice">${thinking}</div>`;
+      a = await api(`/api/tx/${txId}/advice`, { body: { again: true } });
+      Sound.play('advice'); paint();
+    } catch (e) { oops(e); paint(); }
+  };
+  const dislike = () => {
+    const f = $('.fb-form', box); let reason = '';
+    $('.fb', box).classList.add('hide');
+    f.innerHTML = `<p class="fb-q">O que não combinou com você? <small>(opcional, a IA aprende com isso)</small></p>
+      <div class="chips">${REASONS.map(r => `<button class="chip">${r}</button>`).join('')}</div>
+      <input class="fb-txt" maxlength="300" placeholder="Ou escreva com suas palavras…">
+      <div class="btns"><button class="btn ghost sm" data-go="send">Só enviar</button><button class="btn sm" data-go="again">Me dá outro ✨</button></div>`;
+    f.onclick = (e) => e.stopPropagation();
+    $$('.chip', f).forEach(c => c.onclick = () => { reason = c.textContent; $$('.chip', f).forEach(x => x.classList.toggle('on', x === c)); Sound.play('tap'); });
+    $$('[data-go]', f).forEach(b => b.onclick = () => {
+      const txt = $('.fb-txt', f).value.trim();
+      rate(-1, [reason, txt].filter(Boolean).join(' · '), b.dataset.go === 'again');
+    });
+  };
+  paint();
+  if (openDislike && !a.rating) dislike();
+}
 async function tipCard(txId) {
   $('.tipcard')?.remove();
   const c = document.createElement('div');
@@ -401,8 +442,15 @@ async function tipCard(txId) {
   try {
     const a = await api(`/api/tx/${txId}/advice`, { method: 'POST' });
     if (!c.isConnected) return;
-    c.innerHTML = `<button class="x" aria-label="Fechar">${ic('x')}</button>${adviceHtml(a)}`;
+    c.innerHTML = `<button class="x" aria-label="Fechar">${ic('x')}</button>${adviceHtml(a)}
+      <div class="fb"><span>Ajudou?</span><button data-r="1" aria-label="Gostei">👍</button><button data-r="-1" aria-label="Não gostei">👎</button></div>`;
     $('.x', c).onclick = (e) => { e.stopPropagation(); bye(); };
+    // 👍 fica aqui mesmo; 👎 abre o lançamento para contar o porquê com calma
+    $$('.fb button', c).forEach(b => b.onclick = async (e) => {
+      e.stopPropagation(); bye();
+      if (+b.dataset.r < 0) return openTx(txId, { dislike: true });
+      try { await api(`/api/tx/${txId}/feedback`, { body: { rating: 1 } }); Sound.play('save'); toast('💜 Que bom que ajudou!'); } catch (err) { oops(err); }
+    });
     Sound.play('advice');
     $('#tipBadge')?.classList.remove('hide');
     timer = setTimeout(bye, 14000);
@@ -420,7 +468,7 @@ function receiptHtml(r) {
     <div class="legend">${Object.entries(KIND).map(([k, n]) => `<span><i class="kdot ${k}"></i>${n} ${brl(tot[k])}</span>`).join('')}</div>
     <div style="margin-top:8px">${r.items.map(i => `<div class="it"><div class="n"><i class="kdot ${i.kind}"></i><b>${i.qty > 1 ? i.qty + '× ' : ''}${esc(i.name)}</b></div><span class="p num">${brl(i.price)}</span></div>`).join('')}</div></div>`;
 }
-async function openTx(id) {
+async function openTx(id, opts = {}) {
   let t; try { t = await api('/api/tx/' + id); } catch (e) { return oops(e); }
   const who = memberOf(t.member_id);
   const { el, close } = sheet(`<h2><span></span>${closeBtn}</h2>
@@ -440,10 +488,10 @@ async function openTx(id) {
   const adv = $('#adv', el);
   const ask = async () => {
     adv.innerHTML = `<div class="advice">${thinking}</div>`;
-    try { const a = await api(`/api/tx/${id}/advice`, { method: 'POST' }); adv.innerHTML = `<div class="advice">${adviceHtml(a)}</div>`; Sound.play('advice'); }
+    try { const a = await api(`/api/tx/${id}/advice`, { method: 'POST' }); mountAdvice(adv, id, a); Sound.play('advice'); }
     catch (e) { adv.innerHTML = `<button class="btn ghost sm" id="ask" style="margin-bottom:14px">${ic('spark')} Tentar o conselho de novo</button>`; $('#ask', el).onclick = ask; }
   };
-  if (t.advice) adv.innerHTML = `<div class="advice">${adviceHtml(t.advice)}</div>`;
+  if (t.advice) mountAdvice(adv, id, t.advice, { openDislike: opts.dislike });
   else { adv.innerHTML = `<button class="btn ghost sm" id="ask" style="margin-bottom:14px">${ic('spark')} Pedir um conselho para mim</button>`; $('#ask', el).onclick = ask; }
   $('#tp', el).onclick = async (e) => {
     const b = e.currentTarget;
@@ -581,11 +629,18 @@ function renderMe() {
       <button class="line" id="out" style="color:var(--peach-d)">Sair desta conta <span>${ic('right')}</span></button>
     </div>
   </div><div>
+    <div class="card set"><h4>Nossa casa 🏡</h4>
+      <p style="color:var(--soft);margin:2px 0 10px;font-size:13.5px">Conte a realidade de vocês. A IA usa isso para saber se vale comprar pouco ou em quantidade.</p>
+      <textarea id="fa" rows="4" maxlength="1500" placeholder="Ex.: Somos 2 adultos e 2 crianças (8 e 5 anos). Vamos ao mercado 1 vez por semana, de carro. Temos freezer. As crianças levam lanche para a escola. Gostamos de praticidade nos dias corridos.">${esc(S.family.about)}</textarea>
+      <button class="btn ghost sm" id="saveHome" style="margin:10px 0 12px">Salvar</button>
+    </div>
     <div class="card set"><h4>Nossa família</h4>
       ${S.members.map(m => `<div class="mgr"><span>${esc(m.emoji)} ${esc(m.name)}${m.id === S.me.id ? ' <small style="color:var(--muted)">(você)</small>' : ''}</span><span style="color:var(--muted);font-size:13px">${{ poupador: '🐷 guarda', equilibrado: '⚖️ equilíbrio', vivedor: '🌸 aproveita' }[m.style]}</span></div>`).join('')}
-      ${p ? '' : `<p style="color:var(--soft);margin:12px 0 0">Chame quem divide as contas com você. No celular dela(e), toque em <b>“Tenho um código”</b>:</p>`}
-      <div class="code">${esc(S.family.invite_code)}</div>
-      <button class="btn ghost sm" id="share" style="margin-bottom:12px">${ic('share')} Enviar convite</button>
+      ${!p && localStorage.getItem('mt-invite') !== 'later' ? `
+        <p style="color:var(--soft);margin:12px 0 0">Dica: chame quem divide as contas com você. No celular dela(e), toque em <b>“Tenho código”</b>:</p>
+        <div class="code">${esc(S.family.invite_code)}</div>
+        <div class="btns" style="margin:0 0 12px"><button class="btn ghost sm" id="later">Agora não</button><button class="btn sm" id="share">${ic('share')} Enviar convite</button></div>`
+      : `<button class="line" id="share">Convidar alguém <span>código ${esc(S.family.invite_code)}</span></button>`}
     </div>
     <div class="card set"><h4>Categorias</h4><div id="catL"></div>
       <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto"><option value="essencial">🏠</option><option value="viver">✨</option><option value="guardar">🐷</option></select></div>
@@ -604,6 +659,10 @@ function renderMe() {
   $('#pushT').onclick = enablePush;
   $('#instT').onclick = installApp;
   $('#out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; };
+  $('#later')?.addEventListener('click', () => { localStorage.setItem('mt-invite', 'later'); Sound.play('tap'); renderMe(); });
+  $('#saveHome').onclick = async () => {
+    try { await api('/api/family', { method: 'PUT', body: { about: $('#fa').value } }); S.family.about = $('#fa').value; Sound.play('save'); toast('🏡 Pronto! A IA já vai considerar isso.'); } catch (e) { oops(e); }
+  };
   $('#share').onclick = async () => {
     const text = `Vem cuidar do nosso dinheiro comigo no Meio-Termo 💜 Código da família: ${S.family.invite_code}`;
     if (navigator.share) navigator.share({ title: 'Meio-Termo', text, url: inviteUrl }).catch(() => {});

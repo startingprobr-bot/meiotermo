@@ -99,7 +99,7 @@ app.post('/api/auth/logout', (req, res) => { req.session = null; res.json({ ok: 
 // ---- Dados da família ----
 app.get('/api/me', auth, wrap(async (req, res) => {
   const m = await me(req), fid = m.family_id;
-  const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver FROM families WHERE id=?', [fid]);
+  const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver,COALESCE(about,\'\') about FROM families WHERE id=?', [fid]);
   const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
   const [accounts] = await pool.query('SELECT id,name,emoji FROM accounts WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
   const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
@@ -115,7 +115,11 @@ app.put('/api/me', auth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 app.put('/api/family', auth, wrap(async (req, res) => {
-  const p = ['pct_essencial', 'pct_guardar', 'pct_viver'].map(k => Math.max(0, Math.min(100, Math.round(+req.body[k] || 0))));
+  if (req.body.about !== undefined) {
+    await pool.query('UPDATE families SET about=? WHERE id=?', [String(req.body.about).slice(0, 1500), req.session.fid]);
+    if (req.body.pct_essencial === undefined) return res.json({ ok: true });
+  }
+  const p =['pct_essencial', 'pct_guardar', 'pct_viver'].map(k => Math.max(0, Math.min(100, Math.round(+req.body[k] || 0))));
   if (p[0] + p[1] + p[2] !== 100) throw bad('As três caixinhas precisam somar 100%');
   await pool.query('UPDATE families SET pct_essencial=?,pct_guardar=?,pct_viver=? WHERE id=?', [...p, req.session.fid]);
   res.json({ ok: true });
@@ -240,6 +244,7 @@ app.get('/api/tx/:id', auth, wrap(async (req, res) => {
   }
   const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, req.session.mid]);
   t.advice = a ? JSON.parse(a.body) : null;
+  if (t.advice) t.advice.rating = await myRating(t.id, req.session.mid);
   res.json(t);
 }));
 app.put('/api/tx/:id', auth, wrap(async (req, res) => {
@@ -270,8 +275,11 @@ app.delete('/api/tx/:id', auth, wrap(async (req, res) => {
 app.post('/api/tx/:id/advice', auth, wrap(async (req, res) => {
   const t = await ownTx(req), m = await me(req);
   const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, m.id]);
-  if (a) return res.json(JSON.parse(a.body));
+  if (a && !req.body?.again) return res.json({ ...JSON.parse(a.body), rating: await myRating(t.id, m.id) });
   const d = await monthData(m.family_id, t.date.slice(0, 7));
+  const [[fam]] = await pool.query('SELECT about FROM families WHERE id=?', [m.family_id]);
+  // o que a pessoa já aprovou ou reprovou: a IA ajusta o jeito de falar
+  const [fb] = await pool.query('SELECT rating,reason,advice_title FROM feedback WHERE member_id=? ORDER BY id DESC LIMIT 8', [m.id]);
   let receipt = null;
   if (t.receipt_id) {
     const [[r]] = await pool.query('SELECT store,total,items FROM receipts WHERE id=?', [t.receipt_id]);
@@ -283,12 +291,32 @@ app.post('/api/tx/:id/advice', auth, wrap(async (req, res) => {
     tx: { id: t.id, type: t.type === 'in' ? 'entrada' : 'saída', amount: t.amount, description: t.description, category: t.cat, box: t.box, date: t.date },
     month: { entrou: d.summary.entrou, saiu: d.summary.saiu, saldo_atual: d.summary.saldo, previsto_fim_do_mes: d.summary.previsto },
     boxes: d.boxes, receipt,
+    home: fam?.about || null,
+    feedback: fb.map(f => ({ gostou: f.rating > 0, conselho: f.advice_title, motivo: f.reason || undefined })),
   };
   let body;
   try { body = await ai.advice(ctx); }
   catch (e) { console.error('ai', e.message); throw bad('A IA não respondeu agora. Tente de novo em instantes.', 502); }
   await pool.query('INSERT INTO advice (tx_id,member_id,body) VALUES (?,?,?) ON DUPLICATE KEY UPDATE body=VALUES(body)', [t.id, m.id, JSON.stringify(body)]);
   res.json(body);
+}));
+// avaliação do conselho que está na tela agora (se pediu outro, o novo começa sem nota)
+const myRating = async (txId, mid) => {
+  const [[f]] = await pool.query(`SELECT f.rating FROM feedback f JOIN advice a ON a.tx_id=f.tx_id AND a.member_id=f.member_id
+    AND JSON_UNQUOTE(JSON_EXTRACT(a.body,'$.title'))=f.advice_title WHERE f.tx_id=? AND f.member_id=? ORDER BY f.id DESC LIMIT 1`, [txId, mid]);
+  return f ? f.rating : 0;
+};
+// 👍 / 👎 (com o motivo, se quiser contar)
+app.post('/api/tx/:id/feedback', auth, wrap(async (req, res) => {
+  const t = await ownTx(req), mid = req.session.mid;
+  const rating = +req.body.rating > 0 ? 1 : -1;
+  const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, mid]);
+  const body = a ? JSON.parse(a.body) : {};
+  const title = String(body.title || '').slice(0, 80);
+  await pool.query('DELETE FROM feedback WHERE member_id=? AND tx_id=? AND advice_title=?', [mid, t.id, title]);
+  await pool.query('INSERT INTO feedback (member_id,tx_id,rating,reason,advice_title,advice_text) VALUES (?,?,?,?,?,?)',
+    [mid, t.id, rating, String(req.body.reason || '').trim().slice(0, 300) || null, title, String(body.text || '').slice(0, 500)]);
+  res.json({ ok: true });
 }));
 app.get('/api/advice', auth, wrap(async (req, res) => {
   const [rows] = await pool.query(`SELECT a.body,a.created_at,t.id tx_id,t.description,t.amount,t.type,c.emoji cat_emoji

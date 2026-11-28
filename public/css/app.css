@@ -314,3 +314,19 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 .install .grow { flex: 1; } .install b { display: block; font-weight: 900; } .install small { color: var(--soft); font-weight: 700; font-size: 12.5px; }
 .install .ix { color: var(--muted); padding: 6px; display: grid; }
 .stepn { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--lav-l); color: var(--lav-d) !important; font-weight: 900 !important; flex: none; }
+
+/* 👍/👎 no conselho */
+.fb { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1.5px dashed rgba(123,104,217,.2); font-size: 13px; font-weight: 800; color: var(--soft); }
+.fb > span:first-child { flex: 1; }
+.fb button { width: 42px; height: 38px; border-radius: 14px; background: rgba(255,255,255,.85); font-size: 19px; transition: transform .2s var(--ease); }
+.fb button:active { transform: scale(.85); }
+.fb .fb-ok { color: var(--lav-d); }
+.fb-form:empty { display: none; }
+.fb-form { margin-top: 12px; padding-top: 12px; border-top: 1.5px dashed rgba(123,104,217,.2); }
+.fb-q { margin: 0 0 10px; font-weight: 800; font-size: 14px; } .fb-q small { color: var(--muted); font-weight: 700; }
+.fb-form .chip { font-size: 12.5px; padding: 7px 11px; }
+.fb-txt { margin-top: 10px; }
+.tipcard .fb { margin-top: 10px; padding-top: 10px; }
+/* galeria na tela de novo lançamento */
+.from-gal { width: 100%; text-align: center; padding: 10px; margin: -4px 0 12px; border-radius: 14px; font-size: 13.5px; font-weight: 700; color: var(--soft); background: var(--lav-l); }
+.from-gal b { color: var(--lav-d); }

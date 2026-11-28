@@ -35,10 +35,23 @@ async function advice(ctx) {
   if (!KEY()) return fallback(ctx);
   const sys = `${RULES}\nA pessoa com quem você fala se chama ${ctx.person.name} e ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
     (ctx.person.about ? `\nO que ${ctx.person.name} contou sobre si: "${ctx.person.about}"` : '') +
+    (ctx.home ? `\nSobre a casa e o consumo da família (use para dimensionar quantidades): "${ctx.home}"` : '') +
+    `\nAo falar de compras, pense como quem faz as contas da casa: quantas pessoas consomem, quanto tempo o produto dura, se comprar maior sai mais barato por unidade E vai ser usado antes de estragar, e se comprar pouco obriga a voltar ao mercado mais vezes (tempo, transporte, compras por impulso). Cada caso é um caso: às vezes vale o pacote grande, às vezes vale o pequeno. Não recomende quantidade maior para perecível que a família não consome a tempo.` +
+    feedbackNote(ctx.feedback) +
     `\nResponda só JSON: {"emoji":"um emoji","title":"título curto até 40 caracteres","text":"conselho","kind":"${KINDS.join('|')}"}` +
     (ctx.receipt ? `\nHá uma nota fiscal com itens. Aponte 1 ou 2 trocas espertas concretas (ex.: fruta inteira em vez de salada pronta, marca própria, tamanho família) com estimativa de economia, sem julgar. Inclua também "swaps":[{"item":"...","idea":"...","save":"R$ x"}] (até 3).` : '');
-  const out = await chat([{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify(ctx) }], ctx.receipt ? 900 : 400);
+  const { feedback, home, ...data } = ctx; // já foram para as instruções
+  const out = await chat([{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify(data) }], ctx.receipt ? 900 : 400);
   return clean(out);
+}
+
+// O que a pessoa já disse sobre os conselhos (👍/👎). É o "treino" simples da IA.
+function feedbackNote(fb) {
+  if (!fb?.length) return '';
+  const bad = fb.filter(f => !f.gostou), good = fb.filter(f => f.gostou);
+  return '\nComo esta pessoa reagiu a conselhos anteriores (respeite isso, é o mais importante):' +
+    (bad.length ? '\n- NÃO gostou de: ' + bad.map(f => `"${f.conselho}"${f.motivo ? ` (motivo: ${f.motivo})` : ''}`).join('; ') : '') +
+    (good.length ? '\n- Gostou de: ' + good.map(f => `"${f.conselho}"`).join('; ') : '');
 }
 
 function clean(o) {
