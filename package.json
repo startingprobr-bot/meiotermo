@@ -2,7 +2,7 @@
   "name": "meiotermo",
   "version": "1.0.0",
   "private": true,
-  "description": "Meio-Termo: finanças do casal com uma IA que faz o meio de campo",
+  "description": "Tindin: finanças do casal com uma IA que faz o meio de campo",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

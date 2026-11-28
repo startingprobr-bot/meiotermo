@@ -116,7 +116,15 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 .tx .emo { width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center; font-size: 22px; flex: none; position: relative; }
 .tx .emo .avatar { position: absolute; right: -6px; bottom: -6px; }
-.tx.in .emo { background: var(--mint-l); } .tx.out .emo { background: var(--peach-l); }
+/* Identidade Tindin: o fundo do ícone é sempre a cor da caixinha (veja DESIGN.md) */
+.tn-entrada { background: var(--mint-l); box-shadow: inset 0 0 0 1.5px #CFEFE2; }
+.tn-essencial { background: var(--sky-l); box-shadow: inset 0 0 0 1.5px #D3E7F9; }
+.tn-guardar { background: var(--mint-l); box-shadow: inset 0 0 0 1.5px #CFEFE2; }
+.tn-viver { background: var(--butter-l); box-shadow: inset 0 0 0 1.5px #F8E7BC; }
+.tn-x0 { background: var(--lav-l); box-shadow: inset 0 0 0 1.5px #DED6FB; }
+.tn-x1 { background: var(--pink-l); box-shadow: inset 0 0 0 1.5px #F9D5DE; }
+.tn-x2 { background: var(--peach-l); box-shadow: inset 0 0 0 1.5px #F9D9D0; }
+.tn-conta { background: #F6F3F9; box-shadow: inset 0 0 0 1.5px var(--line); }
 .tx .mid { flex: 1; min-width: 0; }
 .tx .mid b { display: block; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tx .mid small { color: var(--muted); font-weight: 700; font-size: 12.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -174,7 +182,9 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 .chip input[type=date] { border: 0; padding: 0; width: auto; background: transparent; box-shadow: none !important; font-weight: 800; color: inherit; }
 .cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; }
 .cat { padding: 10px 4px 8px; border-radius: 16px; background: #fff; display: grid; justify-items: center; gap: 2px; font-size: 11.5px; font-weight: 800; color: var(--soft); border: 1.5px solid transparent; transition: all .22s var(--ease); line-height: 1.15; text-align: center; }
-.cat span { font-size: 24px; transition: transform .3s var(--ease); }
+.cat span { width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; font-size: 22px; margin-bottom: 4px; transition: transform .3s var(--ease); }
+.cat-h { font-size: 12px; font-weight: 900; color: var(--soft); letter-spacing: .02em; margin: 12px 0 6px; }
+#cats .cat-h:first-child, #catL .cat-h:first-child { margin-top: 4px; }
 .cat.on { border-color: var(--lav); background: var(--lav-l); color: var(--lav-d); }
 .cat.on span { transform: scale(1.18) rotate(-6deg); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -309,6 +319,10 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 .slider-t { display: flex; justify-content: space-between; font-weight: 800; font-size: 14px; margin-top: 6px; }
 .mgr { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1.5px solid var(--line); font-weight: 700; }
 .mgr button { color: var(--muted); }
+.ti { width: 32px; height: 32px; border-radius: 11px; display: inline-grid; place-items: center; font-size: 17px; margin-right: 10px; vertical-align: middle; }
+.edit-box { background: #FBF9FD; border-radius: 16px; padding: 10px; margin: 6px 0; }
+.edit-box select { width: 100%; }
+.mini { display: block; font-size: 12px; font-weight: 800; color: var(--soft); margin: 10px 0 4px; }
 .mgr .mgr-e { color: var(--ink); font-weight: 700; text-align: left; flex: 1; padding: 0; }
 .mgr-e .pen { font-style: normal; font-size: 11px; opacity: .45; margin-left: 2px; }
 .addrow.edit { margin: 6px 0; }

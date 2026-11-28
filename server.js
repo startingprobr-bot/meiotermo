@@ -378,7 +378,7 @@ async function notifyOthers(fid, fromId, text, txId) {
     if (!pushReady) continue;
     const [subs] = await pool.query('SELECT * FROM push_subs WHERE member_id=?', [o.id]);
     await Promise.all(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-      JSON.stringify({ title: 'Meio-Termo', body: text, url: txId ? `/#tx/${txId}` : '/' }), { TTL: 3600, urgency: 'high' })
+      JSON.stringify({ title: 'Tindin', body: text, url: txId ? `/#tx/${txId}` : '/' }), { TTL: 3600, urgency: 'high' })
       .catch(e => (e.statusCode === 404 || e.statusCode === 410) && pool.query('DELETE FROM push_subs WHERE id=?', [s.id]))));
   }
 }
@@ -415,6 +415,6 @@ let pushReady = false;
   webpush.setVapidDetails(process.env.APP_URL || 'https://meiotermo.app', await getSetting('vapid_public'), await getSetting('vapid_private'));
   pushReady = true;
   const port = +(process.env.PORT || 3100);
-  app.listen(port).on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `A porta ${port} já está em uso (o Meio-Termo já está aberto?)` : e.message); process.exit(1); })
-    .on('listening', () => console.log(`Meio-Termo rodando em http://localhost:${port}  (IA: ${ai.enabled() ? 'ligada' : 'sem chave, usando dicas prontas'})`));
+  app.listen(port).on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `A porta ${port} já está em uso (o Tindin já está aberto?)` : e.message); process.exit(1); })
+    .on('listening', () => console.log(`Tindin rodando em http://localhost:${port}  (IA: ${ai.enabled() ? 'ligada' : 'sem chave, usando dicas prontas'})`));
 })().catch(e => { console.error('Falha ao iniciar:', e.message); process.exit(1); });

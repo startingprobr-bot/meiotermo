@@ -1,4 +1,4 @@
-# Meio-Termo · dinheiro a dois, no ponto certo
+# Tindin · dinheiro a dois, deu match nas finanças
 
 App de finanças do casal com uma IA que faz o meio de campo: conselho **privado** para cada um, caixinhas do acordo do mês (Essencial · Guardar · Viver) e leitura de nota fiscal pela câmera.
 

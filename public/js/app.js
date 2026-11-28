@@ -1,4 +1,4 @@
-// Meio-Termo · app (celular e computador)
+// Tindin · app (celular e computador)
 const S = { tab: 'home', ym: null, data: null };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -127,7 +127,7 @@ function renderAuth(mode = 'login') {
   const code = new URLSearchParams(location.search).get('convite');
   if (code && mode === 'login') mode = 'join';
   $('#app').innerHTML = `<div class="auth"><div class="auth-card">
-    <div class="logo"><img src="/icons/icon.svg" alt=""><h1>Meio-Termo</h1><p>Dinheiro a dois, no ponto certo.</p></div>
+    <div class="logo"><img src="/icons/icon.svg" alt=""><h1>Tindin</h1><p>Dinheiro a dois. Deu match nas finanças 💜</p></div>
     <div class="tabs">${[['login', 'Entrar'], ['register', 'Criar família'], ['join', 'Tenho código']].map(([k, t]) => `<button data-mode="${k}" class="${k === mode ? 'on' : ''}">${t}</button>`).join('')}</div>
     <form id="af" autocomplete="on">
       ${mode === 'join' ? `<div class="field"><label>Código da família</label><input name="code" value="${esc(code || '')}" placeholder="Ex.: 3FA9C1" maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;font-weight:900;text-align:center"></div>` : ''}
@@ -273,8 +273,18 @@ function boxList() {
   const ex = (S.family.extras || []).map((x, i) => [x.k, { e: x.e, n: x.n, msg: xmsg, extra: true }, 'x' + (i % 3)]);
   return [['essencial', BOXES.essencial, 'essencial'], ['guardar', BOXES.guardar, 'guardar'], ...ex, ['viver', BOXES.viver, 'viver']];
 }
+// Identidade: o quadradinho do ícone sempre tem a cor da caixinha da categoria (entradas = verde)
+const tone = (box, type) => type === 'in' ? 'entrada' : (boxList().find(b => b[0] === box)?.[2] || 'essencial');
+function catGroups(kind) {
+  const cats = S.categories.filter(c => c.kind === kind);
+  if (kind === 'in') return [{ cls: 'entrada', label: '', cats }];
+  const keys = boxList().map(b => b[0]);
+  return boxList().map(([k, B, cls]) => ({ k, cls, label: `${esc(B.e)} ${esc(B.n)}`,
+    cats: cats.filter(c => (keys.includes(c.box) ? c.box : 'essencial') === k) })).filter(g => g.cats.length);
+}
+const boxOptions = (sel) => boxList().map(([k, B]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(B.e)} ${esc(B.n)}</option>`).join('');
 function renderBoxes(boxes, income) {
-  if (!income) { $('#boxes').innerHTML = `<div class="card boxes-empty">Lance as <b>entradas</b> do mês (salário, extras) e o Meio-Termo divide em <b>Essencial</b>, <b>Guardar</b> e <b>Viver</b> ✨</div>`; return; }
+  if (!income) { $('#boxes').innerHTML = `<div class="card boxes-empty">Lance as <b>entradas</b> do mês (salário, extras) e o Tindin divide em <b>Essencial</b>, <b>Guardar</b> e <b>Viver</b> ✨</div>`; return; }
   $('#boxes').innerHTML = boxList().map(([k, B, cls]) => {
     const b = boxes[k]; if (!b) return '';
     const p = b.goal ? Math.min(100, b.used / b.goal * 100) : 0, over = k !== 'guardar' && !B.extra && b.left < 0;
@@ -288,7 +298,7 @@ function renderBoxes(boxes, income) {
 function txRow(t, i = 0) {
   const who = memberOf(t.member_id);
   return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
-    <div class="emo">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
+    <div class="emo tn-${tone(t.box, t.type)}">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
     <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
       ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? '<span class="tag nota">🧾 nota</span>' : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
@@ -323,7 +333,7 @@ function txForm(t = null, preset = {}) {
     ${t || receipt ? '' : `<button class="from-gal" id="gal">🖼️ Tem a foto de uma nota? <b>Ler da galeria</b></button>`}
     <div class="seg ${f.type}" id="seg"><button data-t="out">💸 Saiu</button><button data-t="in">💰 Entrou</button></div>
     <div class="amount ${f.type}" id="amt"><small>Valor</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
-    <div class="field"><label>Categoria</label><div class="cats" id="cats"></div></div>
+    <div class="field"><label>Categoria</label><div id="cats"></div></div>
     <div class="field"><label>O que foi?</label><input id="desc" maxlength="120" placeholder="Ex.: Feira do sábado" value="${esc(f.description)}"></div>
     <div class="field"><label>Quando</label><div class="chips" id="dates"></div></div>
     <div class="field"><label>Conta</label><div class="chips" id="accs"></div></div>
@@ -339,7 +349,8 @@ function txForm(t = null, preset = {}) {
     $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
     const cats = S.categories.filter(c => c.kind === f.type);
     if (!cats.some(c => c.id === f.category_id)) f.category_id = null;
-    $('#cats', el).innerHTML = cats.map(c => `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span>${esc(c.emoji)}</span>${esc(c.name)}</button>`).join('');
+    $('#cats', el).innerHTML = catGroups(f.type).map(g => `${g.label ? `<div class="cat-h">${g.label}</div>` : ''}<div class="cats">${g.cats.map(c =>
+      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span class="tn-${g.cls}">${esc(c.emoji)}</span>${esc(c.name)}</button>`).join('')}</div>`).join('');
     $$('#cats .cat', el).forEach(b => b.onclick = () => {
       f.category_id = +b.dataset.c; Sound.play('tap'); vibrate(6);
       $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b));
@@ -399,7 +410,7 @@ function adviceHtml(a) {
     ${a.swaps?.length ? `<div class="swaps">${a.swaps.map(s => `<div class="swap"><b>${esc(s.item)}</b><em>${esc(s.save)}</em><span>${esc(s.idea)}</span></div>`).join('')}</div>` : ''}
     <div class="priv">${ic('lock')} Só você vê este conselho</div>`;
 }
-const thinking = `<div class="thinking"><span class="dots"><i></i><i></i><i></i></span> O Meio-Termo está pensando em você…</div>`;
+const thinking = `<div class="thinking"><span class="dots"><i></i><i></i><i></i></span> O Tindin está pensando em você…</div>`;
 
 // Conselho + 👍/👎. No 👎 a pessoa pode contar o porquê (opcional) e pedir outro.
 const REASONS = ['Não é a nossa realidade', 'Soou como cobrança', 'Já sei disso', 'Não faz sentido aqui'];
@@ -636,7 +647,7 @@ async function renderTips() {
     const { items } = await api('/api/advice');
     $('#tl').innerHTML = items.length ? items.map((a, i) => `<div class="advice" data-id="${a.tx_id}" style="animation-delay:${i * 40}ms">
       <span class="from">${esc(a.cat_emoji || '')} ${esc(a.description)} · ${a.type === 'in' ? '+' : '-'}${brl(a.amount)}</span>${adviceHtml(a.body)}</div>`).join('')
-      : `<div class="card empty"><span class="big-emo">💡</span><b>Ainda sem conselhos</b><p>A cada lançamento, o Meio-Termo manda uma ideia só para você.</p></div>`;
+      : `<div class="card empty"><span class="big-emo">💡</span><b>Ainda sem conselhos</b><p>A cada lançamento, o Tindin manda uma ideia só para você.</p></div>`;
     $$('#tl .advice').forEach(c => c.onclick = () => { Sound.play('tap'); openTx(+c.dataset.id); });
   } catch (e) { oops(e); }
 }
@@ -676,10 +687,13 @@ function renderMe() {
         <div class="btns" style="margin:0 0 12px"><button class="btn ghost sm" id="later">Agora não</button><button class="btn sm" id="share">${ic('share')} Enviar convite</button></div>`
       : `<button class="line" id="share">Convidar alguém <span>código ${esc(S.family.invite_code)}</span></button>`}
     </div>
-    <div class="card set"><h4>Categorias</h4><div id="catL"></div>
-      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto">${[['essencial', '🏠'], ['viver', '✨'], ['guardar', '🐷'], ...(S.family.extras || []).map(x => [x.k, x.e])].map(([k, e]) => `<option value="${k}">${esc(e)}</option>`).join('')}</select></div>
-      <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa categoria para trocar o emoji ou o nome.</p>
-      <button class="btn ghost sm" id="addCat" style="margin-bottom:12px">Adicionar categoria</button></div>
+    <div class="card set"><h4>Categorias</h4>
+      <p class="hint" style="text-align:left;margin:-4px 0 4px">Cada categoria mora numa caixinha do acordo, e o ícone ganha a cor dela. Toque numa para mudar.</p>
+      <div id="catL"></div>
+      <div class="edit-box" style="margin:14px 0 12px"><b class="mini" style="margin-top:0">Nova categoria de saída</b>
+        <div class="addrow" style="grid-template-columns:56px 1fr;margin:6px 0 0"><input id="ce" placeholder="🏷️" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="cn" placeholder="Ex.: Pet, Farmácia…" aria-label="Nome"></div>
+        <label class="mini">Faz parte da caixinha</label><select id="cb">${boxOptions('essencial')}</select>
+        <button class="btn ghost sm" id="addCat" style="margin-top:10px">Adicionar categoria</button></div></div>
     <div class="card set"><h4>Contas</h4><div id="accL"></div>
       <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
       <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa conta para trocar o emoji ou o nome.</p>
@@ -700,15 +714,15 @@ function renderMe() {
     try { await api('/api/family', { method: 'PUT', body: { about: $('#fa').value } }); S.family.about = $('#fa').value; Sound.play('save'); toast('🏡 Pronto! A IA já vai considerar isso.'); } catch (e) { oops(e); }
   };
   $('#share').onclick = async () => {
-    const text = `Vem cuidar do nosso dinheiro comigo no Meio-Termo 💜 Código da família: ${S.family.invite_code}`;
-    if (navigator.share) navigator.share({ title: 'Meio-Termo', text, url: inviteUrl }).catch(() => {});
+    const text = `Vem cuidar do nosso dinheiro comigo no Tindin 💜 Código da família: ${S.family.invite_code}`;
+    if (navigator.share) navigator.share({ title: 'Tindin', text, url: inviteUrl }).catch(() => {});
     else { await navigator.clipboard?.writeText(`${text}\n${inviteUrl}`); toast('📋 Convite copiado'); }
   };
-  const boxOpts = (sel) => [['essencial', '🏠'], ['viver', '✨'], ['guardar', '🐷'], ...(S.family.extras || []).map(x => [x.k, x.e])]
-    .map(([k, e]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(e)}</option>`).join('');
   const lists = () => {
-    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}">${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : boxEmoji(c.box)}</small> <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
-    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}">${esc(a.emoji)} ${esc(a.name)} <i class="pen">✏️</i></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    const row = (c, cls) => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}"><span class="ti tn-${cls}">${esc(c.emoji)}</span>${esc(c.name)} <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`;
+    $('#catL').innerHTML = catGroups('out').map(g => `<div class="cat-h">${g.label}</div>${g.cats.map(c => row(c, g.cls)).join('')}`).join('') +
+      `<div class="cat-h">💰 Entradas</div>${catGroups('in')[0].cats.map(c => row(c, 'entrada')).join('')}`;
+    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}"><span class="ti tn-conta">${esc(a.emoji)}</span>${esc(a.name)} <i class="pen">✏️</i></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
     $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));
     $$('[data-ec]').forEach(b => b.onclick = () => editItem(b.closest('.mgr'), 'categories', S.categories.find(c => c.id === +b.dataset.ec)));
@@ -718,9 +732,10 @@ function renderMe() {
   const editItem = (row, kind, it) => {
     Sound.play('tap');
     const withBox = kind === 'categories' && it.kind === 'out';
-    row.outerHTML = `<div class="addrow edit" id="ed" style="grid-template-columns:56px 1fr ${withBox ? 'auto ' : ''}auto">
+    row.outerHTML = `<div class="edit-box" id="ed"><div class="addrow" style="grid-template-columns:56px 1fr auto;margin:0">
       <input id="ee" value="${esc(it.emoji)}" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="en" value="${esc(it.name)}" maxlength="40" aria-label="Nome">
-      ${withBox ? `<select id="eb" style="width:auto">${boxOpts(it.box)}</select>` : ''}<button class="btn sm" id="eok">Salvar</button></div>`;
+      <button class="btn sm" id="eok">Salvar</button></div>
+      ${withBox ? `<label class="mini">Faz parte da caixinha</label><select id="eb">${boxOptions(it.box)}</select>` : ''}</div>`;
     $('#ee').focus(); $('#ee').select();
     $('#eok').onclick = async () => {
       const body = { name: $('#en').value, emoji: $('#ee').value, box: withBox ? $('#eb').value : undefined };
@@ -744,7 +759,7 @@ function renderMe() {
 // Android/Chrome: o próprio navegador oferece "Instalar". iPhone: mostra o passo a passo.
 let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
-addEventListener('appinstalled', () => { $('#inst')?.remove(); Sound.play('piggy'); toast('📲 Instalado! Procure o ícone Meio-Termo na tela do celular.'); });
+addEventListener('appinstalled', () => { $('#inst')?.remove(); Sound.play('piggy'); toast('📲 Instalado! Procure o ícone Tindin na tela do celular.'); });
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 async function installApp() {
   Sound.play('tap');
@@ -768,7 +783,7 @@ async function installApp() {
     'Confirme. O ícone aparece na sua tela 🎉',
   ];
   sheet(`<h2>Instalar no celular 📲${closeBtn}</h2>
-    <p class="page-s" style="margin-top:-6px">É grátis e não precisa de loja. O Meio-Termo vira um ícone na tela, igual a um app.</p>
+    <p class="page-s" style="margin-top:-6px">É grátis e não precisa de loja. O Tindin vira um ícone na tela, igual a um app.</p>
     <div class="card set">${steps.map((t, i) => `<div class="line" style="justify-content:flex-start"><span class="stepn">${i + 1}</span><div style="font-weight:700">${t}</div></div>`).join('')}</div>`);
 }
 

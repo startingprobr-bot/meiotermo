@@ -1,4 +1,4 @@
-// Sons do Meio-Termo, gerados na hora (sem arquivos). Todos curtos e baixinhos.
+// Sons do Tindin, gerados na hora (sem arquivos). Todos curtos e baixinhos.
 const Sound = (() => {
   let ctx = null;
   const on = () => localStorage.getItem('mt-sound') !== 'off';
