@@ -62,7 +62,9 @@ const COLUMNS = [
   ['families', 'about', 'TEXT NULL'], // "Nossa casa": quantas pessoas, crianças, rotina de compras
   ['families', 'extras', 'TEXT NULL'],
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
-  ['txs', 'ext_id', 'VARCHAR(64) NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
+  ['txs', 'ext_id', 'VARCHAR(64) NULL'],
+  ['members', 'reset_hash', 'VARCHAR(100) NULL'], // código de nova senha (guardado só o hash)
+  ['members', 'reset_exp', 'DATETIME NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];
 
 const DEFAULT_ACCOUNTS = [['Dinheiro', 'i:Money'], ['Conta', 'i:Bank'], ['Cartão', 'i:Card'], ['Pix', 'i:Flash']];
@@ -97,7 +99,35 @@ async function migrate() {
   // categorias podem apontar para caixinhas novas, então box deixa de ser lista fixa
   const [[b]] = await pool.query("SELECT DATA_TYPE t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='categories' AND COLUMN_NAME='box'");
   if (b && b.t === 'enum') await pool.query('ALTER TABLE categories MODIFY box VARCHAR(20) NULL');
-  for (const [e, i] of Object.entries(OLD_EMOJI)) for (const t of ['categories', 'accounts']) await pool.query(`UPDATE ${t} SET emoji=? WHERE emoji=?`, [i, e]);
+  // Atenção: no MySQL (utf8mb4_unicode_ci) todo emoji "é igual" a outro emoji numa comparação comum.
+  // Por isso comparamos com BINARY, byte a byte.
+  if (!(await getSetting('icons_v2'))) {
+    // conserto: a primeira versão desta troca comparou sem BINARY e deixou tudo como 'i:Money'
+    await repairMoneyIcons();
+    for (const [e, i] of Object.entries(OLD_EMOJI)) for (const t of ['categories', 'accounts'])
+      await pool.query(`UPDATE ${t} SET emoji=? WHERE BINARY emoji = BINARY ?`, [i, e]);
+    await setSetting('icons_v2', '1');
+  }
+}
+// Devolve o ícone certo pelo nome (categorias e contas padrão), pela caixinha da família, ou um ícone neutro
+async function repairMoneyIcons() {
+  const low = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const catByName = Object.fromEntries(DEFAULT_CATEGORIES.map(c => [low(c[0]), c[1]]));
+  const accByName = Object.fromEntries(DEFAULT_ACCOUNTS.map(a => [low(a[0]), a[1]]));
+  const [fams] = await pool.query('SELECT id, extras FROM families');
+  const extras = {};
+  for (const f of fams) { try { for (const x of JSON.parse(f.extras || '[]')) extras[f.id + ':' + x.k] = x.e; } catch {} }
+  const [cats] = await pool.query("SELECT id, family_id, name, box FROM categories WHERE BINARY emoji = 'i:Money'");
+  for (const c of cats) {
+    const e = catByName[low(c.name)] || extras[c.family_id + ':' + c.box] || 'i:Tag';
+    await pool.query('UPDATE categories SET emoji=? WHERE id=?', [e, c.id]);
+  }
+  const [accs] = await pool.query("SELECT id, name FROM accounts WHERE BINARY emoji = 'i:Money'");
+  for (const a of accs) {
+    const n = low(a.name);
+    const e = accByName[n] || (/cart[aã]o|card|credito/.test(n) ? 'i:Card' : /pix/.test(n) ? 'i:Flash' : /dinheiro|carteira/.test(n) ? 'i:Money' : 'i:Bank');
+    await pool.query('UPDATE accounts SET emoji=? WHERE id=?', [e, a.id]);
+  }
 }
 
 async function getSetting(k) { const [[r]] = await pool.query('SELECT v FROM settings WHERE k=?', [k]); return r ? r.v : null; }

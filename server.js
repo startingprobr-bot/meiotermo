@@ -96,6 +96,36 @@ app.post('/api/auth/login', wrap(async (req, res) => {
 }));
 app.post('/api/auth/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
 
+// ---- Senha ----
+// Trocar a própria senha (sabendo a atual)
+app.put('/api/me/password', auth, wrap(async (req, res) => {
+  const k = 'pw' + req.session.mid;
+  if (tooMany(k)) throw bad('Muitas tentativas. Espere 1 minuto.', 429);
+  const [[m]] = await pool.query('SELECT password_hash FROM members WHERE id=?', [req.session.mid]);
+  if (!bcrypt.compareSync(String(req.body.current || ''), m.password_hash)) { failed(k); throw bad('A senha atual não confere'); }
+  if (String(req.body.next || '').length < 6) throw bad('A nova senha precisa de pelo menos 6 caracteres');
+  await pool.query('UPDATE members SET password_hash=? WHERE id=?', [bcrypt.hashSync(String(req.body.next), 10), req.session.mid]);
+  res.json({ ok: true });
+}));
+// Esqueceu a senha: alguém da mesma família gera um código de 6 números que vale 30 minutos (não precisa de e-mail)
+app.post('/api/family/reset-code', auth, wrap(async (req, res) => {
+  const [[m]] = await pool.query('SELECT id FROM members WHERE id=? AND family_id=?', [+req.body.member_id || 0, req.session.fid]);
+  if (!m) throw bad('Pessoa não encontrada na família', 404);
+  const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+  await pool.query('UPDATE members SET reset_hash=?, reset_exp=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE) WHERE id=?', [bcrypt.hashSync(code, 8), m.id]);
+  res.json({ code });
+}));
+app.post('/api/auth/reset', wrap(async (req, res) => {
+  const k = req.ip;
+  if (tooMany(k)) throw bad('Muitas tentativas. Espere 1 minuto.', 429);
+  const [[m]] = await pool.query('SELECT id,family_id,reset_hash FROM members WHERE email=? AND reset_exp > UTC_TIMESTAMP()', [String(req.body.email || '').trim().toLowerCase()]);
+  if (!m || !m.reset_hash || !bcrypt.compareSync(String(req.body.code || '').trim(), m.reset_hash)) { failed(k); throw bad('E-mail ou código não conferem (ou o código passou de 30 minutos)', 401); }
+  if (String(req.body.password || '').length < 6) throw bad('A nova senha precisa de pelo menos 6 caracteres');
+  await pool.query('UPDATE members SET password_hash=?, reset_hash=NULL, reset_exp=NULL WHERE id=?', [bcrypt.hashSync(String(req.body.password), 10), m.id]);
+  req.session = { mid: m.id, fid: m.family_id };
+  res.json({ ok: true });
+}));
+
 // ---- Dados da família ----
 app.get('/api/me', auth, wrap(async (req, res) => {
   const m = await me(req), fid = m.family_id;
@@ -488,8 +518,15 @@ app.post('/api/push/subscribe', auth, wrap(async (req, res) => {
 }));
 
 // ---- Arquivos do app ----
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
-app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+// A cada deploy a página pede os arquivos com um número novo (?v=...), então o celular nunca fica com a versão velha
+const BUILD = Date.now().toString(36);
+const INDEX = require('fs').readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
+  .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
+const sendIndex = (req, res) => res.set('Cache-Control', 'no-cache, no-store, must-revalidate').type('html').send(INDEX);
+app.get(['/', '/index.html'], sendIndex);
+app.use(express.static(path.join(__dirname, 'public'), { index: false,
+  setHeaders: (res, p) => { if (p.endsWith('sw.js') || p.endsWith('manifest.json')) res.set('Cache-Control', 'no-cache'); } }));
+app.get(/^\/(?!api\/).*/, sendIndex);
 
 let pushReady = false;
 (async () => {

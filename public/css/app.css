@@ -406,3 +406,25 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 .icon-grid button:active { transform: scale(.9); }
 .icon-grid button.on { background: var(--lav-l); border-color: var(--lav); color: var(--lav-d); }
 .tx .emo .ix { width: 50%; height: 50%; margin: -5px 0 0 -5px; }
+
+/* ---------- Eu: cabeçalho com avatar, blocos que recolhem, senha ---------- */
+.me-head { display: flex; align-items: center; gap: 14px; margin: 4px 0 16px; }
+.me-av { position: relative; width: 64px; height: 64px; border-radius: 22px; font-size: 32px; display: grid; place-items: center; box-shadow: var(--shadow); flex: none; }
+.me-av i { position: absolute; right: -6px; bottom: -6px; width: 26px; height: 26px; border-radius: 50%; background: #fff; display: grid; place-items: center; color: var(--lav-d); box-shadow: 0 2px 8px rgba(59,53,82,.15); }
+.me-av i svg { width: 14px; height: 14px; }
+details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0; font-weight: 800; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary span { color: var(--muted); font-size: 13.5px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+details.fold > summary span::after { content: ''; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-3px); transition: transform .25s var(--ease); }
+details.fold[open] > summary span::after { transform: rotate(-135deg) translateY(-1px); }
+.card.set.fold > summary b { font-size: 15px; font-weight: 900; }
+.card .fold:not(.card) { border-top: 1.5px solid var(--line); }
+.card .fold:not(.card) > summary { padding: 12px 0; font-size: 14px; color: var(--soft); }
+.prog { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 0 0 6px; }
+.prog i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--mint), #6CC9A6); }
+.mini-link { color: var(--lav-d); font-weight: 800; font-size: 13px; padding: 4px 0; }
+.pw { position: relative; }
+.pw input { padding-right: 48px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: grid; place-items: center; color: var(--muted); border-radius: 12px; }
+.pw-eye:active { background: var(--lav-l); }
+.emo-grid button { font-size: 26px; }

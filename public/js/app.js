@@ -47,7 +47,7 @@ const ic = (n) => { const k = ISAX_UI[n];
 // menu de baixo: contorno normal e, na aba ativa, o mesmo ícone em duas cores
 const icNav = (n) => { const k = ISAX_UI[n]; return `<svg class="i isax" viewBox="0 0 24 24" aria-hidden="true"><g class="l">${ISAX[k]}</g><g class="b">${ISAX_BULK[k] || ISAX[k]}</g></svg>`; };
 // Ícone de categoria/conta/caixinha: "i:Nome" é um ícone Iconsax; qualquer outra coisa é emoji
-const emo = (v) => String(v || '').startsWith('i:') && ISAX[v.slice(2)] ? `<svg class="ix" viewBox="0 0 24 24" aria-hidden="true">${ISAX[v.slice(2)]}</svg>` : esc(v || '');
+const emo = (v) => String(v || '').startsWith('i:') ? `<svg class="ix" viewBox="0 0 24 24" aria-hidden="true">${ISAX[v.slice(2)] || ISAX.Tag}</svg>` : esc(v || '');
 const emoT = (v) => String(v || '').startsWith('i:') ? '' : (v || ''); // para textos e listas de opção, onde desenho não cabe
 
 async function api(url, opts = {}) {
@@ -141,10 +141,17 @@ function renderAuth(mode = 'login') {
         <div class="field"><label>Seu emoji</label><div class="emojis">${EMOJIS.map(e => `<button type="button" data-emoji="${e}" class="${e === f.emoji ? 'on' : ''}">${e}</button>`).join('')}</div></div>
         <div class="field"><label>Seu jeito com dinheiro</label><div class="styles">${STYLE_OPTS.map(([k, e, t, s]) => `<button type="button" class="style-opt ${k === f.style ? 'on' : ''}" data-style="${k}"><span>${e}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></div>` : ''}
       <div class="field"><label>E-mail</label><input name="email" type="email" autocomplete="email" placeholder="voce@email.com"></div>
-      <div class="field"><label>Senha</label><input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" placeholder="${mode === 'login' ? 'Sua senha' : 'Pelo menos 6 caracteres'}"></div>
-      <button class="btn" type="submit">${mode === 'login' ? 'Entrar' : mode === 'register' ? 'Criar nossa família ✨' : 'Entrar na família 💜'}</button>
+      ${mode === 'reset' ? `<div class="field"><label>Código que você recebeu</label><input name="code" inputmode="numeric" maxlength="6" placeholder="6 números" style="letter-spacing:.2em;font-weight:900;text-align:center"></div>` : ''}
+      ${pwField('password', mode === 'reset' ? 'Nova senha' : 'Senha', mode === 'login' ? 'Sua senha' : 'Pelo menos 6 caracteres', mode === 'login' ? 'current-password' : 'new-password')}
+      <button class="btn" type="submit">${{ login: 'Entrar', register: 'Criar nossa família ✨', join: 'Entrar na família 💜', reset: 'Salvar nova senha e entrar' }[mode]}</button>
       <p class="err-msg" id="aerr"></p>
+      ${mode === 'login' ? '<button type="button" class="mini-link" id="forgot" style="display:block;margin:4px auto 0">Esqueci minha senha</button>' : ''}
+      ${mode === 'reset' ? `<p class="hint" style="text-align:left">Peça para alguém da família abrir o Tindin em <b>Eu → Nossa família</b> e tocar em <b>“esqueceu a senha?”</b> ao lado do seu nome. Vai aparecer um código de 6 números.<br><br>Está logado no celular? Lá mesmo dá para trocar em <b>Eu → Configurações do app → Mudar minha senha</b>.</p>
+        <button type="button" class="mini-link" id="back" style="display:block;margin:8px auto 0">Voltar para entrar</button>` : ''}
     </form></div></div>`;
+  bindEyes();
+  $('#forgot')?.addEventListener('click', () => { Sound.play('tap'); renderAuth('reset'); });
+  $('#back')?.addEventListener('click', () => { Sound.play('tap'); renderAuth('login'); });
   $$('.tabs button').forEach(b => b.onclick = () => { Sound.play('tap'); renderAuth(b.dataset.mode); });
   $$('[data-emoji]').forEach(b => b.onclick = () => { f.emoji = b.dataset.emoji; $$('[data-emoji]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
   $$('[data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('[data-style]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
@@ -168,7 +175,14 @@ async function boot() {
   go(S.tab);
   pollNotices(); setInterval(pollNotices, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollNotices(); if (S.tab === 'home') loadMonth(); } });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // versão nova publicada: o service worker novo assume e a tela recarrega sozinha uma vez
+    const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
+    }).catch(() => {});
+  }
   route();
 }
 function route() {
@@ -665,54 +679,71 @@ async function renderTips() {
 function renderMe() {
   const p = partner();
   const inviteUrl = `${location.origin}/?convite=${S.family.invite_code}`;
-  $('#main').innerHTML = `<h1 class="page-t">${esc(S.me.emoji)} ${esc(S.me.name)}</h1><p class="page-s">${esc(S.me.email)}</p>
+  // etapas de configuração: quando estão todas feitas, o cartão fica recolhido mostrando 100%
+  const steps = [['Instalar no celular', installed()], ['Avisos no celular', pushOn()], ['Família completa', !!p]];
+  const done = steps.filter(s => s[1]).length, pctDone = Math.round(done / steps.length * 100);
+  const style = STYLE_OPTS.find(s => s[0] === S.me.style) || STYLE_OPTS[1];
+  const total = S.accounts.reduce((a, x) => a + +x.balance, 0);
+  $('#main').innerHTML = `<div class="me-head">
+      <button class="me-av" id="meAv" style="background:${S.me.color}" aria-label="Trocar meu emoji">${esc(S.me.emoji)}<i>${ic('edit')}</i></button>
+      <div><h1 class="page-t" style="margin:0">${esc(S.me.name)}</h1><p class="page-s" style="margin:0">${esc(S.me.email)}</p></div></div>
   <div class="me-grid"><div>
     <div class="card set"><h4>Meu perfil</h4>
       <div class="field"><label class="lbl2">Nome</label><input id="mn" value="${esc(S.me.name)}" maxlength="40"></div>
-      <div class="field"><label class="lbl2">Emoji</label><div class="emojis">${EMOJIS.map(e => `<button data-emoji="${e}" class="${e === S.me.emoji ? 'on' : ''}">${e}</button>`).join('')}</div></div>
-      <div class="field"><label class="lbl2">Meu jeito com dinheiro</label><div class="styles">${STYLE_OPTS.map(([k, e, t, s]) => `<button class="style-opt ${k === S.me.style ? 'on' : ''}" data-style="${k}"><span>${e}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></div>
       <div class="field"><label class="lbl2">Conte um pouco de você para a IA (só ela lê)</label>
         <textarea id="ma" rows="3" maxlength="500" placeholder="Ex.: Gosto de praticidade, trabalho muito, adoro sair no fim de semana…">${esc(S.me.about)}</textarea></div>
-      <button class="btn sm" id="saveMe" style="margin-bottom:12px">Salvar perfil</button>
+      <details class="fold"><summary>Meu jeito com dinheiro <span id="styleNow">${style[1]} ${style[2]}</span></summary>
+        <div class="styles" style="margin-top:8px">${STYLE_OPTS.map(([k, e, t, s]) => `<button class="style-opt ${k === S.me.style ? 'on' : ''}" data-style="${k}"><span>${e}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></details>
+      <button class="btn sm" id="saveMe" style="margin:12px 0">Salvar perfil</button>
     </div>
-    <div class="card set">
-      <button class="line" id="sndT">Sons do app <span>${Sound.on() ? 'ligados 🔊' : 'desligados 🔇'}</span></button>
-      <button class="line" id="instT">Instalar no celular <span>${installed() ? 'instalado 📲' : 'toque para ver como'}</span></button>
-      <button class="line" id="pushT">Avisos no celular <span id="pushS">${pushState()}</span></button>
-      <div class="line">Inteligência artificial <span>${S.ai ? 'ligada ✨' : 'sem chave (dicas prontas)'}</span></div>
-      <button class="line" id="out" style="color:var(--peach-d)">Sair desta conta <span>${ic('right')}</span></button>
-    </div>
-  </div><div>
     <div class="card set"><h4>Nossa casa 🏡</h4>
       <p style="color:var(--soft);margin:2px 0 10px;font-size:13.5px">Conte a realidade de vocês. A IA usa isso para saber se vale comprar pouco ou em quantidade.</p>
       <textarea id="fa" rows="4" maxlength="1500" placeholder="Ex.: Somos 2 adultos e 2 crianças (8 e 5 anos). Vamos ao mercado 1 vez por semana, de carro. Temos freezer. As crianças levam lanche para a escola. Gostamos de praticidade nos dias corridos.">${esc(S.family.about)}</textarea>
       <button class="btn ghost sm" id="saveHome" style="margin:10px 0 12px">Salvar</button>
     </div>
+    <details class="card set fold"><summary><b>Configurações do app</b><span>${pctDone === 100 ? 'tudo pronto ✅' : `${done} de ${steps.length}`}</span></summary>
+      <div class="prog"><i style="width:${pctDone}%"></i></div>
+      <button class="line" id="instT">Instalar no celular <span>${installed() ? 'instalado 📲' : 'toque para ver como'}</span></button>
+      <button class="line" id="pushT">Avisos no celular <span id="pushS">${pushState()}</span></button>
+      <button class="line" id="sndT">Sons do app <span>${Sound.on() ? 'ligados 🔊' : 'desligados 🔇'}</span></button>
+      <div class="line">Inteligência artificial <span>${S.ai ? 'ligada ✨' : 'sem chave (dicas prontas)'}</span></div>
+      <button class="line" id="pwT">Mudar minha senha <span>${ic('lock')}</span></button>
+      <button class="line" id="out" style="color:var(--peach-d)">Sair desta conta <span>${ic('right')}</span></button>
+    </details>
+  </div><div>
     <div class="card set"><h4>Nossa família</h4>
-      ${S.members.map(m => `<div class="mgr"><span>${esc(m.emoji)} ${esc(m.name)}${m.id === S.me.id ? ' <small style="color:var(--muted)">(você)</small>' : ''}</span><span style="color:var(--muted);font-size:13px">${{ poupador: '🐷 guarda', equilibrado: '⚖️ equilíbrio', vivedor: '🌸 aproveita' }[m.style]}</span></div>`).join('')}
+      ${S.members.map(m => `<div class="mgr"><span>${esc(m.emoji)} ${esc(m.name)}${m.id === S.me.id ? ' <small style="color:var(--muted)">(você)</small>' : ''}</span>${m.id === S.me.id
+        ? `<span style="color:var(--muted);font-size:13px">${{ poupador: '🐷 guarda', equilibrado: '⚖️ equilíbrio', vivedor: '🌸 aproveita' }[m.style]}</span>`
+        : `<button class="mini-link" data-reset="${m.id}">esqueceu a senha?</button>`}</div>`).join('')}
       ${!p && localStorage.getItem('mt-invite') !== 'later' ? `
         <p style="color:var(--soft);margin:12px 0 0">Dica: chame quem divide as contas com você. No celular dela(e), toque em <b>“Tenho código”</b>:</p>
         <div class="code">${esc(S.family.invite_code)}</div>
         <div class="btns" style="margin:0 0 12px"><button class="btn ghost sm" id="later">Agora não</button><button class="btn sm" id="share">${ic('share')} Enviar convite</button></div>`
       : `<button class="line" id="share">Convidar alguém <span>código ${esc(S.family.invite_code)}</span></button>`}
     </div>
-    <div class="card set"><h4>Categorias</h4>
-      <p class="hint" style="text-align:left;margin:-4px 0 4px">Cada categoria mora numa caixinha do acordo, e o ícone ganha a cor dela. Toque numa para mudar.</p>
+    <details class="card set fold"><summary><b>Categorias</b><span>${S.categories.length} categorias</span></summary>
+      <p class="hint" style="text-align:left;margin:4px 0 4px">Cada categoria mora numa caixinha do acordo, e o ícone ganha a cor dela. Toque numa para mudar.</p>
       <div id="catL"></div>
       <div class="edit-box" style="margin:14px 0 12px"><b class="mini" style="margin-top:0">Nova categoria de saída</b>
         <div class="addrow" style="grid-template-columns:56px 1fr;margin:6px 0 0"><button class="pickb" id="ce" data-v="i:Tag" aria-label="Escolher ícone">${emo('i:Tag')}</button><input id="cn" placeholder="Ex.: Pet, Farmácia…" aria-label="Nome"></div>
         <label class="mini">Faz parte da caixinha</label><select id="cb">${boxOptions('essencial')}</select>
-        <button class="btn ghost sm" id="addCat" style="margin-top:10px">Adicionar categoria</button></div></div>
-    <div class="card set"><h4>Contas</h4>
-      <div class="btns" style="margin:4px 0 8px"><button class="btn ghost sm" id="iniB">💰 Saldo de hoje</button><button class="btn ghost sm" id="impB">📥 Importar extrato</button></div>
+        <button class="btn ghost sm" id="addCat" style="margin-top:10px">Adicionar categoria</button></div></details>
+    <details class="card set fold"><summary><b>Contas</b><span class="num">${brl(total)}</span></summary>
+      <div class="btns" style="margin:10px 0 8px"><button class="btn ghost sm" id="iniB">💰 Saldo de hoje</button><button class="btn ghost sm" id="impB">📥 Importar extrato</button></div>
       <div id="accL"></div>
       <div class="addrow" style="grid-template-columns:64px 1fr"><button class="pickb" id="ae" data-v="i:Card" aria-label="Escolher ícone">${emo('i:Card')}</button><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
       <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa conta para trocar o emoji ou o nome.</p>
-      <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></div>
+      <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></details>
   </div></div>`;
   const f = { emoji: S.me.emoji, style: S.me.style };
-  $$('#main [data-emoji]').forEach(b => b.onclick = () => { f.emoji = b.dataset.emoji; $$('#main [data-emoji]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
-  $$('#main [data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('#main [data-style]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
+  $$('#main [data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('#main [data-style]').forEach(x => x.classList.toggle('on', x === b));
+    const st = STYLE_OPTS.find(s => s[0] === f.style); $('#styleNow').textContent = `${st[1]} ${st[2]}`; Sound.play('tap'); });
+  // emoji do perfil: toca no avatar e escolhe; salva na hora
+  $('#meAv').onclick = () => emojiSheet(S.me.emoji, async (e) => {
+    try { await api('/api/me', { method: 'PUT', body: { emoji: e } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (err) { oops(err); }
+  });
+  $('#pwT').onclick = passwordSheet;
+  $$('[data-reset]').forEach(b => b.onclick = () => resetCodeFor(S.members.find(m => m.id === +b.dataset.reset)));
   $('#saveMe').onclick = async () => {
     try { await api('/api/me', { method: 'PUT', body: { name: $('#mn').value, about: $('#ma').value, ...f } }); Object.assign(S, await api('/api/me')); Sound.play('save'); toast('💜 Perfil salvo'); renderMe(); } catch (e) { oops(e); }
   };
@@ -847,4 +878,48 @@ function pickIcon(btn, onPick) {
   const done = (v) => { if (!v) return; btn.dataset.v = v; btn.innerHTML = emo(v); onPick?.(v); Sound.play('pop'); close(); };
   $$('[data-i]', el).forEach(b => b.onclick = () => done(b.dataset.i));
   $('#pok', el).onclick = () => done($('#pe', el).value.trim());
+}
+
+// ---------- Perfil: emoji, senha ----------
+function pushOn() { return 'Notification' in window && Notification.permission === 'granted'; }
+const AVATARS = ['🙂', '😎', '🥰', '😄', '🤓', '😇', '🌸', '🌻', '🌷', '🍀', '🌙', '⭐', '🦊', '🐻', '🐼', '🐱', '🐶', '🦋', '🐝', '🦄', '🍓', '🍉', '☕', '💜'];
+function emojiSheet(cur, onPick) {
+  const { el, close } = sheet(`<h2>Seu emoji${closeBtn}</h2>
+    <div class="icon-grid emo-grid">${AVATARS.map(e => `<button data-e="${e}" class="${e === cur ? 'on' : ''}">${e}</button>`).join('')}</div>
+    <label class="mini">Ou digite qualquer emoji</label>
+    <div class="addrow" style="grid-template-columns:1fr auto;margin-top:0"><input id="ae2" maxlength="8" placeholder="😀"><button class="btn sm" id="aok">Usar</button></div>`);
+  const pick = (e) => { if (!e) return; close(); onPick(e); };
+  $$('[data-e]', el).forEach(b => b.onclick = () => pick(b.dataset.e));
+  $('#aok', el).onclick = () => pick($('#ae2', el).value.trim());
+}
+// campo de senha com olhinho para ver o que digitou
+function pwField(name, label, ph, ac) {
+  return `<div class="field"><label>${label}</label><div class="pw"><input name="${name}" type="password" autocomplete="${ac}" placeholder="${ph}">
+  <button type="button" class="pw-eye" aria-label="Mostrar senha">${ic('eye')}</button></div></div>`;
+}
+function bindEyes(root = document) {
+  $$('.pw-eye', root).forEach(b => b.onclick = () => { const i = b.previousElementSibling, show = i.type === 'password';
+    i.type = show ? 'text' : 'password'; b.innerHTML = ic(show ? 'eyeOff' : 'eye'); b.setAttribute('aria-label', show ? 'Esconder senha' : 'Mostrar senha'); });
+}
+function passwordSheet() {
+  const { el, close } = sheet(`<h2>Mudar minha senha${closeBtn}</h2>
+    <form id="pwf">${pwField('current', 'Senha atual', 'A senha que você usa hoje', 'current-password')}
+      ${pwField('next', 'Nova senha', 'Pelo menos 6 caracteres', 'new-password')}
+      <button class="btn" type="submit">Salvar nova senha</button><p class="err-msg" id="pwerr"></p></form>`);
+  bindEyes(el);
+  $('#pwf', el).onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/api/me/password', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); Sound.play('save'); close(); toast('🔒 Senha trocada!'); }
+    catch (err) { $('#pwerr', el).textContent = err.message; }
+  };
+}
+// Sem e-mail: quem está logado gera um código para o outro criar uma senha nova na tela de entrar
+async function resetCodeFor(m) {
+  try {
+    const { code } = await api('/api/family/reset-code', { body: { member_id: m.id } });
+    sheet(`<h2>Código para ${esc(m.name)}${closeBtn}</h2>
+      <p class="page-s" style="margin-top:-6px">Na tela de entrar do Tindin, ${esc(m.name)} toca em <b>“Esqueci minha senha”</b> e digita este código. Ele vale por 30 minutos.</p>
+      <div class="code">${code}</div>`);
+    Sound.play('pop');
+  } catch (e) { oops(e); }
 }
