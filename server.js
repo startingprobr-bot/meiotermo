@@ -126,12 +126,15 @@ app.put('/api/family', auth, wrap(async (req, res) => {
   const old = parseExtras(f.extras);
   // caixinhas incluídas pela família (dízimo, doação...)
   const ex = (Array.isArray(req.body.extras) ? req.body.extras : old).slice(0, 6)
-    .map((x, i) => ({ k: old.some(o => o.k === x.k) ? x.k : 'x' + crypto.randomBytes(3).toString('hex'),
-      n: String(x.n || '').trim().slice(0, 30), e: String(x.e || '💜').slice(0, 8), pct: pct(x.pct) }))
+    .map((x) => { const was = old.find(o => o.k === x.k);
+      return { k: was ? x.k : 'x' + crypto.randomBytes(3).toString('hex'),
+        n: (String(x.n || '').trim() || was?.n || '').slice(0, 30), e: String(x.e || '').trim().slice(0, 8) || '💜', pct: pct(x.pct) }; })
     .filter(x => x.n);
   if (p[0] + p[1] + p[2] + ex.reduce((a, x) => a + x.pct, 0) !== 100) throw bad('As caixinhas precisam somar 100%');
   for (const x of ex) if (!old.some(o => o.k === x.k)) // caixinha nova já ganha sua categoria
     await pool.query('INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,?,?,?,?,50)', [fid, x.n, x.e, 'out', x.k]);
+  for (const x of ex) { const o = old.find(y => y.k === x.k); // renomeou ou trocou o emoji: a categoria-irmã acompanha
+    if (o && (o.n !== x.n || o.e !== x.e)) await pool.query('UPDATE categories SET name=?,emoji=? WHERE family_id=? AND box=? AND name=?', [x.n, x.e, fid, x.k, o.n]); }
   for (const o of old) if (!ex.some(x => x.k === o.k))
     await pool.query("UPDATE categories SET box='essencial' WHERE family_id=? AND box=?", [fid, o.k]);
   await pool.query('UPDATE families SET pct_essencial=?,pct_guardar=?,pct_viver=?,extras=? WHERE id=?', [...p, JSON.stringify(ex), fid]);
@@ -152,6 +155,21 @@ app.post('/api/accounts', auth, wrap(async (req, res) => {
   if (!String(req.body.name || '').trim()) throw bad('Dê um nome');
   const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,sort) VALUES (?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 8)]);
   res.json({ id: r.insertId });
+}));
+app.put('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, name = String(req.body.name || '').trim().slice(0, 40), emoji = String(req.body.emoji || '').trim().slice(0, 8);
+  if (!name) throw bad('Dê um nome');
+  if (req.params.kind === 'accounts') {
+    await pool.query('UPDATE accounts SET name=?,emoji=? WHERE id=? AND family_id=?', [name, emoji || '💳', req.params.id, fid]);
+  } else {
+    const [[f]] = await pool.query('SELECT extras FROM families WHERE id=?', [fid]);
+    const keys = ['essencial', 'guardar', 'viver', ...parseExtras(f.extras).map(x => x.k)];
+    // box só muda em categoria de saída e se for uma caixinha que existe
+    const box = keys.includes(req.body.box) ? req.body.box : null;
+    await pool.query("UPDATE categories SET name=?,emoji=?,box=IF(kind='out' AND ? IS NOT NULL,?,box) WHERE id=? AND family_id=?",
+      [name, emoji || '🏷️', box, box, req.params.id, fid]);
+  }
+  res.json({ ok: true });
 }));
 app.delete('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
   await pool.query(`UPDATE ${req.params.kind} SET active=0 WHERE id=? AND family_id=?`, [req.params.id, req.session.fid]);

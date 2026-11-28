@@ -591,9 +591,11 @@ function boxesSheet() {
     <button class="btn" id="sv" style="margin-top:8px">Combinado!</button>`);
   const sum = () => f.e + f.g + f.x.reduce((a, x) => a + x.pct, 0);
   const drawX = () => {
-    $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span>${esc(x.e)} ${esc(x.n)}</span><span><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
+    $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span class="xname"><input value="${esc(x.e)}" data-xe="${i}" maxlength="8" aria-label="Emoji"><input value="${esc(x.n)}" data-xn="${i}" maxlength="30" aria-label="Nome"></span><span style="white-space:nowrap"><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
       <input type="range" min="0" max="40" value="${x.pct}" data-r="${i}">`).join('');
     $$('[data-r]', el).forEach(r => r.oninput = () => { const x = f.x[+r.dataset.r]; x.pct = +r.value; fit(x, 'pct'); paint(); });
+    $$('[data-xe]', el).forEach(t => t.oninput = () => { f.x[+t.dataset.xe].e = t.value.trim() || '💜'; });
+    $$('[data-xn]', el).forEach(t => t.oninput = () => { f.x[+t.dataset.xn].n = t.value; });
     $$('[data-d]', el).forEach(b => b.onclick = () => { Sound.play('del'); f.x.splice(+b.dataset.d, 1); drawX(); paint(); });
   };
   // se passar de 100%, o controle que mexeu volta até caber
@@ -675,10 +677,12 @@ function renderMe() {
       : `<button class="line" id="share">Convidar alguém <span>código ${esc(S.family.invite_code)}</span></button>`}
     </div>
     <div class="card set"><h4>Categorias</h4><div id="catL"></div>
-      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto"><option value="essencial">🏠</option><option value="viver">✨</option><option value="guardar">🐷</option>${(S.family.extras || []).map(x => `<option value="${x.k}">${esc(x.e)}</option>`).join("")}</select></div>
+      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto">${[['essencial', '🏠'], ['viver', '✨'], ['guardar', '🐷'], ...(S.family.extras || []).map(x => [x.k, x.e])].map(([k, e]) => `<option value="${k}">${esc(e)}</option>`).join('')}</select></div>
+      <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa categoria para trocar o emoji ou o nome.</p>
       <button class="btn ghost sm" id="addCat" style="margin-bottom:12px">Adicionar categoria</button></div>
     <div class="card set"><h4>Contas</h4><div id="accL"></div>
       <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
+      <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa conta para trocar o emoji ou o nome.</p>
       <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></div>
   </div></div>`;
   const f = { emoji: S.me.emoji, style: S.me.style };
@@ -700,11 +704,28 @@ function renderMe() {
     if (navigator.share) navigator.share({ title: 'Meio-Termo', text, url: inviteUrl }).catch(() => {});
     else { await navigator.clipboard?.writeText(`${text}\n${inviteUrl}`); toast('📋 Convite copiado'); }
   };
+  const boxOpts = (sel) => [['essencial', '🏠'], ['viver', '✨'], ['guardar', '🐷'], ...(S.family.extras || []).map(x => [x.k, x.e])]
+    .map(([k, e]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(e)}</option>`).join('');
   const lists = () => {
-    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><span>${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : boxEmoji(c.box)}</small></span><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
-    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><span>${esc(a.emoji)} ${esc(a.name)}</span><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}">${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : boxEmoji(c.box)}</small> <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}">${esc(a.emoji)} ${esc(a.name)} <i class="pen">✏️</i></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
     $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));
+    $$('[data-ec]').forEach(b => b.onclick = () => editItem(b.closest('.mgr'), 'categories', S.categories.find(c => c.id === +b.dataset.ec)));
+    $$('[data-ea]').forEach(b => b.onclick = () => editItem(b.closest('.mgr'), 'accounts', S.accounts.find(a => a.id === +b.dataset.ea)));
+  };
+  // toque no item: vira uma linha para trocar emoji e nome (e caixinha, se for categoria de saída)
+  const editItem = (row, kind, it) => {
+    Sound.play('tap');
+    const withBox = kind === 'categories' && it.kind === 'out';
+    row.outerHTML = `<div class="addrow edit" id="ed" style="grid-template-columns:56px 1fr ${withBox ? 'auto ' : ''}auto">
+      <input id="ee" value="${esc(it.emoji)}" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="en" value="${esc(it.name)}" maxlength="40" aria-label="Nome">
+      ${withBox ? `<select id="eb" style="width:auto">${boxOpts(it.box)}</select>` : ''}<button class="btn sm" id="eok">Salvar</button></div>`;
+    $('#ee').focus(); $('#ee').select();
+    $('#eok').onclick = async () => {
+      const body = { name: $('#en').value, emoji: $('#ee').value, box: withBox ? $('#eb').value : undefined };
+      try { await api(`/api/${kind}/${it.id}`, { method: 'PUT', body }); Object.assign(S, await api('/api/me')); Sound.play('save'); lists(); } catch (e) { oops(e); }
+    };
   };
   const removeItem = async (kind, id) => {
     if (!confirm('Remover? Os lançamentos antigos continuam guardados.')) return;
