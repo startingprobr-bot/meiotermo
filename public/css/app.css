@@ -441,3 +441,21 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .style-opt > span .ix { width: 24px; height: 24px; }
 .fb button svg { width: 20px; height: 20px; }
 .ie svg { width: 22px; height: 22px; }
+
+/* ---------- Atalhos no Novo lançamento ---------- */
+.from-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: -4px 0 12px; }
+.from-row .from-gal { margin: 0; padding: 10px 6px; font-size: 13px; }
+
+/* ---------- Importar: passos e escolha da conta ---------- */
+.step { display: flex; align-items: center; gap: 8px; font-weight: 900; font-size: 14.5px; margin: 6px 0 8px; }
+.step i { font-style: normal; width: 22px; height: 22px; border-radius: 50%; background: var(--lav-l); color: var(--lav-d); display: grid; place-items: center; font-size: 12px; }
+.acc-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.acc-pick button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 16px; background: #fff; border: 1.5px solid var(--line); font-weight: 800; font-size: 14px; text-align: left; transition: all .2s var(--ease); }
+.acc-pick button .ti { margin: 0; width: 30px; height: 30px; flex: none; }
+.acc-pick button.on { border-color: var(--lav); background: var(--lav-l); color: var(--lav-d); box-shadow: 0 0 0 3px var(--lav-l); }
+
+/* ---------- Avatar: prévia e cores ---------- */
+.av-prev { width: 84px; height: 84px; border-radius: 28px; margin: 0 auto 6px; display: grid; place-items: center; font-size: 44px; box-shadow: var(--shadow); transition: background .25s; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatches button { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--line); transition: transform .2s var(--ease); }
+.swatches button.on { box-shadow: 0 0 0 2.5px var(--lav-d); transform: scale(1.08); }

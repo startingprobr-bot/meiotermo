@@ -70,12 +70,25 @@ function parseCSV(text) {
 // ---------- Importar ----------
 function importSheet() {
   let rows = [], flip = false;
+  // a conta vem primeiro, bem à vista; lembra a última usada
+  let acc = +localStorage.getItem('mt-imp-acc') || 0;
+  if (!S.accounts.some(a => a.id === acc)) acc = S.accounts[0]?.id;
+  const accName = () => S.accounts.find(a => a.id === acc)?.name || '';
+  const accChips = () => `<div class="acc-pick">${S.accounts.map(a => `<button class="${a.id === acc ? 'on' : ''}" data-acc="${a.id}"><span class="ti tn-conta">${emo(a.emoji)}</span>${esc(a.name)}</button>`).join('')}</div>`;
+  const bindAcc = (after) => $$('[data-acc]', el).forEach(b => b.onclick = () => {
+    acc = +b.dataset.acc; localStorage.setItem('mt-imp-acc', acc); Sound.play('tap');
+    $$('[data-acc]', el).forEach(x => x.classList.toggle('on', x === b)); after?.();
+  });
   const { el, close } = sheet(`<h2>Importar extrato${closeBtn}</h2>
     <div id="imp">
-      <p class="page-s" style="margin-top:-6px">No app do banco, procure <b>Extrato → Exportar</b> e escolha <b>OFX</b> (o melhor) ou <b>CSV</b>. Funciona com Nubank, Inter, PagBank, Itaú, Bradesco, Caixa e planilhas.</p>
-      <label class="btn" style="margin-top:6px">${ic('plus')} Escolher arquivo<input type="file" id="impF" accept=".ofx,.csv,.txt,text/csv,application/x-ofx" hidden></label>
+      <p class="step"><i>1</i> De qual conta é esse extrato?</p>
+      ${accChips()}
+      <p class="step"><i>2</i> Escolha o arquivo do banco</p>
+      <p class="hint" style="text-align:left;margin:0 0 8px">No app do banco: <b>Extrato → Exportar</b>, em <b>OFX</b> (o melhor) ou <b>CSV</b>. Funciona com Nubank, Inter, PagBank, Itaú, Bradesco, Caixa e planilhas.</p>
+      <label class="btn">${ic('download')} Escolher arquivo<input type="file" id="impF" accept=".ofx,.csv,.txt,text/csv,application/x-ofx" hidden></label>
       <p class="hint">O arquivo é lido aqui no seu aparelho e não fica guardado. Lançamentos repetidos são pulados sozinhos.</p>
     </div>`);
+  bindAcc();
   $('#impF', el).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
     let text = await file.text();
@@ -85,19 +98,17 @@ function importSheet() {
     $('#imp', el).innerHTML = thinking.replace('O Tindin está pensando em você…', 'Organizando as categorias…');
     try { rows = (await api('/api/import/preview', { body: { rows: parsed } })).rows.map(r => ({ ...r, on: !r.dup })); }
     catch (err) { oops(err); close(); return; }
-    // conta: tenta adivinhar pelo nome do arquivo
-    const guess = S.accounts.find(a => norm(file.name).includes(norm(a.name)))?.id || S.accounts[0]?.id;
-    draw(guess);
+    draw();
   };
   const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const opts = (kind, sel) => catGroups(kind).map(g => `<optgroup label="${esc(g.name || 'Entradas')}">${g.cats.map(c =>
     `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(emoT(c.emoji))} ${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
   const sign = (r) => flip ? -r.amount : r.amount;
-  const draw = (acc) => {
+  const draw = () => {
     const dups = rows.filter(r => r.dup).length;
     $('#imp', el).innerHTML = `
-      <label class="mini" style="margin-top:0">Esses lançamentos são de qual conta?</label>
-      <select id="impA">${S.accounts.map(a => `<option value="${a.id}" ${a.id === acc ? 'selected' : ''}>${esc(emoT(a.emoji))} ${esc(a.name)}</option>`).join('')}</select>
+      <p class="step"><i>1</i> Conta do extrato</p>
+      ${accChips()}
       <p class="hint" style="text-align:left;margin:10px 0 4px">${rows.length} lançamentos${dups ? ` · ${dups} já estavam no Tindin (desmarcados)` : ''}. Toque no ícone para trocar a categoria.</p>
       <button class="line" id="flip" style="padding:6px 0">Entradas e saídas vieram trocadas? <span>inverter</span></button>
       <div class="imp-list" id="impL"></div>
@@ -112,18 +123,19 @@ function importSheet() {
           <input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} aria-label="Importar esta linha"></div>`;
       }).join('');
       const n = rows.filter(r => r.on).length;
-      $('#impGo', el).textContent = n ? `Importar ${n} lançamento${n > 1 ? 's' : ''}` : 'Nada marcado';
+      $('#impGo', el).textContent = n ? `Importar ${n} lançamento${n > 1 ? 's' : ''} em ${accName()}` : 'Nada marcado';
       $('#impGo', el).disabled = !n;
       $$('[data-c]', el).forEach(s => s.onchange = () => { rows[+s.dataset.c].category_id = +s.value; Sound.play('tap'); list(); });
       $$('[data-on]', el).forEach(c => c.onchange = () => { rows[+c.dataset.on].on = c.checked; list(); });
     };
+    bindAcc(list); // trocar a conta atualiza o botão
     $('#flip', el).onclick = () => { flip = !flip; Sound.play('tap'); list(); };
     $('#impGo', el).onclick = async () => {
       $('#impGo', el).disabled = true;
-      const body = { account_id: +$('#impA', el).value, rows: rows.filter(r => r.on).map(r => ({ ...r, amount: sign(r) })) };
+      const body = { account_id: acc, rows: rows.filter(r => r.on).map(r => ({ ...r, amount: sign(r) })) };
       try {
         const r = await api('/api/import', { body });
-        Sound.play('in'); close(); toast(`📥 ${r.added} lançamentos importados${r.skipped ? ` · ${r.skipped} repetidos pulados` : ''}`);
+        Sound.play('in'); close(); toast(`${r.added} lançamentos importados em ${esc(accName())}${r.skipped ? ` · ${r.skipped} repetidos pulados` : ''}`);
         Object.assign(S, await api('/api/me')); if ($('#boxes')) loadMonth(); else renderMe();
       } catch (e) { oops(e); $('#impGo', el).disabled = false; }
     };

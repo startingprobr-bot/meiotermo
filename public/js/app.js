@@ -352,7 +352,7 @@ function txForm(t = null, preset = {}) {
   };
   const receipt = preset.receipt || null;
   const { el, close } = sheet(`<h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
-    ${t || receipt ? '' : `<button class="from-gal" id="gal">${ic('gallery')} Tem a foto de uma nota? <b>Ler da galeria</b></button>`}
+    ${t || receipt ? '' : `<div class="from-row"><button class="from-gal" id="gal">${ic('gallery')} Foto de nota <b>da galeria</b></button><button class="from-gal" id="impX">${ic('download')} Extrato <b>do banco</b></button></div>`}
     <div class="seg ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button></div>
     <div class="amount ${f.type}" id="amt"><small>Valor</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <div class="field"><label>Categoria</label><div id="cats"></div></div>
@@ -395,6 +395,7 @@ function txForm(t = null, preset = {}) {
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
+  $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
   const repT = () => { const n = +$('#n', el).value || 2; $('#repT', el).textContent = f.repeat === 'install' ? `parcelas de ${brl(f.cents / 100 / n)}` : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`; };
@@ -627,7 +628,7 @@ function boxesSheet() {
     $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span class="xname"><button class="pickb sm" data-xe="${i}" data-v="${esc(x.e)}" aria-label="Trocar ícone">${emo(x.e)}</button><input value="${esc(x.n)}" data-xn="${i}" maxlength="30" aria-label="Nome"></span><span style="white-space:nowrap"><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
       <input type="range" min="0" max="40" value="${x.pct}" data-r="${i}">`).join('');
     $$('[data-r]', el).forEach(r => r.oninput = () => { const x = f.x[+r.dataset.r]; x.pct = +r.value; fit(x, 'pct'); paint(); });
-    $('[data-xe]', el).forEach(t => t.onclick = () => pickIcon(t, (v) => { f.x[+t.dataset.xe].e = v; }));
+    $$('[data-xe]', el).forEach(t => t.onclick = () => pickIcon(t, (v) => { f.x[+t.dataset.xe].e = v; }));
     $$('[data-xn]', el).forEach(t => t.oninput = () => { f.x[+t.dataset.xn].n = t.value; });
     $$('[data-d]', el).forEach(b => b.onclick = () => { Sound.play('del'); f.x.splice(+b.dataset.d, 1); drawX(); paint(); });
   };
@@ -739,8 +740,11 @@ function renderMe() {
   $$('#main [data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('#main [data-style]').forEach(x => x.classList.toggle('on', x === b));
     const st = STYLE_OPTS.find(s => s[0] === f.style); $('#styleNow').innerHTML = `${emo(st[1])} ${st[2]}`; Sound.play('tap'); });
   // emoji do perfil: toca no avatar e escolhe; salva na hora
-  $('#meAv').onclick = () => emojiSheet(S.me.emoji, async (e) => {
-    try { await api('/api/me', { method: 'PUT', body: { emoji: e } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (err) { oops(err); }
+  $('#meAv').onclick = () => emojiSheet(S.me.emoji, S.me.color, async (e, c) => {
+    try {
+      await api('/api/me', { method: 'PUT', body: { emoji: e, color: c } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe();
+      $('.couple') && ($('.couple').innerHTML = S.members.map(p => `<div class="avatar" style="background:${p.color}" title="${esc(p.name)}">${esc(p.emoji)}</div>`).join(''));
+    } catch (err) { oops(err); }
   });
   $('#pwT').onclick = passwordSheet;
   $$('[data-reset]').forEach(b => b.onclick = () => resetCodeFor(S.members.find(m => m.id === +b.dataset.reset)));
@@ -885,7 +889,7 @@ function pickIcon(btn, onPick) {
       return l.length ? `<div class="cat-h">${theme}</div><div class="icon-grid">${l.map(([n, kw]) =>
         `<button data-i="h:${n}" class="${cur === 'h:' + n ? 'on' : ''}" title="${kw}" aria-label="${kw}">${emo('h:' + n)}</button>`).join('')}</div>` : '';
     }).join('') || '<p class="hint">Nada com esse nome. Tente outra palavra ou use um emoji abaixo.</p>';
-    $('[data-i]', el).forEach(b => b.onclick = () => done(b.dataset.i));
+    $$('[data-i]', el).forEach(b => b.onclick = () => done(b.dataset.i));
   };
   $('#isq', el).oninput = (e) => draw(e.target.value);
   $('#pok', el).onclick = () => done($('#pe', el).value.trim());
@@ -895,14 +899,29 @@ function pickIcon(btn, onPick) {
 // ---------- Perfil: emoji, senha ----------
 function pushOn() { return 'Notification' in window && Notification.permission === 'granted'; }
 const AVATARS = ['🙂', '😎', '🥰', '😄', '🤓', '😇', '🌸', '🌻', '🌷', '🍀', '🌙', '⭐', '🦊', '🐻', '🐼', '🐱', '🐶', '🦋', '🐝', '🦄', '🍓', '🍉', '☕', '💜'];
-function emojiSheet(cur, onPick) {
-  const { el, close } = sheet(`<h2>Seu emoji${closeBtn}</h2>
-    <div class="icon-grid emo-grid">${AVATARS.map(e => `<button data-e="${e}" class="${e === cur ? 'on' : ''}">${e}</button>`).join('')}</div>
+// cores de fundo do avatar: só tons pastel da paleta do Tindin
+const AV_COLORS = ['#B9AAF6', '#F7B3C2', '#9FDCC5', '#A9D3F5', '#F8D98B', '#F7B9A9', '#D7C6F2', '#C6E8B0', '#FBD3E0', '#BFE3EC'];
+function emojiSheet(cur, curColor, onPick) {
+  const f = { e: cur, c: curColor };
+  const { el, close } = sheet(`<h2>Seu avatar${closeBtn}</h2>
+    <div class="av-prev" id="avp"></div>
+    <label class="mini">Cor de fundo</label>
+    <div class="swatches">${AV_COLORS.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')}</div>
+    <label class="mini">Emoji</label>
+    <div class="icon-grid emo-grid">${AVATARS.map(e => `<button data-e="${e}">${e}</button>`).join('')}</div>
     <label class="mini">Ou digite qualquer emoji</label>
-    <div class="addrow" style="grid-template-columns:1fr auto;margin-top:0"><input id="ae2" maxlength="8" placeholder="😀"><button class="btn sm" id="aok">Usar</button></div>`);
-  const pick = (e) => { if (!e) return; close(); onPick(e); };
-  $$('[data-e]', el).forEach(b => b.onclick = () => pick(b.dataset.e));
-  $('#aok', el).onclick = () => pick($('#ae2', el).value.trim());
+    <input id="ae2" maxlength="8" placeholder="😀">
+    <button class="btn" id="aok" style="margin-top:14px">Salvar avatar</button>`);
+  const paint = () => {
+    $('#avp', el).style.background = f.c; $('#avp', el).textContent = f.e;
+    $$('[data-c]', el).forEach(b => b.classList.toggle('on', b.dataset.c === f.c));
+    $$('[data-e]', el).forEach(b => b.classList.toggle('on', b.dataset.e === f.e));
+  };
+  $$('[data-c]', el).forEach(b => b.onclick = () => { f.c = b.dataset.c; Sound.play('tap'); paint(); });
+  $$('[data-e]', el).forEach(b => b.onclick = () => { f.e = b.dataset.e; $('#ae2', el).value = ''; Sound.play('tap'); paint(); });
+  $('#ae2', el).oninput = (e) => { if (e.target.value.trim()) { f.e = e.target.value.trim(); paint(); } };
+  $('#aok', el).onclick = () => { close(); onPick(f.e, f.c); };
+  paint();
 }
 // campo de senha com olhinho para ver o que digitou
 function pwField(name, label, ph, ac) {
