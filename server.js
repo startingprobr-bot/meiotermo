@@ -99,7 +99,8 @@ app.post('/api/auth/logout', (req, res) => { req.session = null; res.json({ ok: 
 // ---- Dados da família ----
 app.get('/api/me', auth, wrap(async (req, res) => {
   const m = await me(req), fid = m.family_id;
-  const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver,COALESCE(about,\'\') about FROM families WHERE id=?', [fid]);
+  const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver,COALESCE(about,\'\') about,extras FROM families WHERE id=?', [fid]);
+  family.extras = parseExtras(family.extras);
   const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
   const [accounts] = await pool.query('SELECT id,name,emoji FROM accounts WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
   const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
@@ -119,17 +120,32 @@ app.put('/api/family', auth, wrap(async (req, res) => {
     await pool.query('UPDATE families SET about=? WHERE id=?', [String(req.body.about).slice(0, 1500), req.session.fid]);
     if (req.body.pct_essencial === undefined) return res.json({ ok: true });
   }
-  const p =['pct_essencial', 'pct_guardar', 'pct_viver'].map(k => Math.max(0, Math.min(100, Math.round(+req.body[k] || 0))));
-  if (p[0] + p[1] + p[2] !== 100) throw bad('As três caixinhas precisam somar 100%');
-  await pool.query('UPDATE families SET pct_essencial=?,pct_guardar=?,pct_viver=? WHERE id=?', [...p, req.session.fid]);
-  res.json({ ok: true });
+  const fid = req.session.fid, pct = (v) => Math.max(0, Math.min(100, Math.round(+v || 0)));
+  const p = ['pct_essencial', 'pct_guardar', 'pct_viver'].map(k => pct(req.body[k]));
+  const [[f]] = await pool.query('SELECT extras FROM families WHERE id=?', [fid]);
+  const old = parseExtras(f.extras);
+  // caixinhas incluídas pela família (dízimo, doação...)
+  const ex = (Array.isArray(req.body.extras) ? req.body.extras : old).slice(0, 6)
+    .map((x, i) => ({ k: old.some(o => o.k === x.k) ? x.k : 'x' + crypto.randomBytes(3).toString('hex'),
+      n: String(x.n || '').trim().slice(0, 30), e: String(x.e || '💜').slice(0, 8), pct: pct(x.pct) }))
+    .filter(x => x.n);
+  if (p[0] + p[1] + p[2] + ex.reduce((a, x) => a + x.pct, 0) !== 100) throw bad('As caixinhas precisam somar 100%');
+  for (const x of ex) if (!old.some(o => o.k === x.k)) // caixinha nova já ganha sua categoria
+    await pool.query('INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,?,?,?,?,50)', [fid, x.n, x.e, 'out', x.k]);
+  for (const o of old) if (!ex.some(x => x.k === o.k))
+    await pool.query("UPDATE categories SET box='essencial' WHERE family_id=? AND box=?", [fid, o.k]);
+  await pool.query('UPDATE families SET pct_essencial=?,pct_guardar=?,pct_viver=?,extras=? WHERE id=?', [...p, JSON.stringify(ex), fid]);
+  res.json({ ok: true, extras: ex });
 }));
+function parseExtras(s) { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
 app.post('/api/categories', auth, wrap(async (req, res) => {
   const { name, emoji, kind, box } = req.body;
   if (!String(name || '').trim()) throw bad('Dê um nome');
+  const [[f]] = await pool.query('SELECT extras FROM families WHERE id=?', [req.session.fid]);
+  const keys = ['essencial', 'guardar', 'viver', ...parseExtras(f.extras).map(x => x.k)];
   const [r] = await pool.query('INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,?,?,?,?,99)', [req.session.fid,
     String(name).trim().slice(0, 40), String(emoji || '🏷️').slice(0, 8), kind === 'in' ? 'in' : 'out',
-    kind === 'in' ? null : (['essencial', 'guardar', 'viver'].includes(box) ? box : 'essencial')]);
+    kind === 'in' ? null : (keys.includes(box) ? box : 'essencial')]);
   res.json({ id: r.insertId });
 }));
 app.post('/api/accounts', auth, wrap(async (req, res) => {
@@ -156,7 +172,7 @@ async function monthData(fid, ym) {
     COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='out' THEN amount END),0) saiu,
     COALESCE(SUM(CASE WHEN paid=0 AND date<=? THEN 1 END),0) pendentes
     FROM txs WHERE family_id=?`, [last, first, last, first, last, today(), fid]);
-  const [[f]] = await pool.query('SELECT pct_essencial,pct_guardar,pct_viver FROM families WHERE id=?', [fid]);
+  const [[f]] = await pool.query('SELECT pct_essencial,pct_guardar,pct_viver,extras FROM families WHERE id=?', [fid]);
   const [used] = await pool.query(`SELECT c.box, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
     WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ? GROUP BY c.box`, [fid, first, last]);
   const u = Object.fromEntries(used.map(r => [r.box, +r.v]));
@@ -164,6 +180,10 @@ async function monthData(fid, ym) {
   for (const b of ['essencial', 'guardar', 'viver']) {
     const goal = Math.round(s.entrou * f['pct_' + b]) / 100;
     boxes[b] = { pct: f['pct_' + b], goal, used: u[b] || 0, left: Math.round((goal - (u[b] || 0)) * 100) / 100 };
+  }
+  for (const x of parseExtras(f.extras)) {
+    const goal = Math.round(s.entrou * x.pct) / 100;
+    boxes[x.k] = { name: x.n, emoji: x.e, pct: x.pct, goal, used: u[x.k] || 0, left: Math.round((goal - (u[x.k] || 0)) * 100) / 100 };
   }
   return { first, last, summary: s, boxes };
 }

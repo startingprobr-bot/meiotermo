@@ -266,12 +266,20 @@ const BOXES = {
   guardar: { e: '🐷', n: 'Guardar', msg: (b) => b.used >= b.goal ? `Meta batida! Vocês guardaram ${brl(b.used)} 🎉` : b.used > 0 ? `Já guardaram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Meta: guardar ${brl(b.goal)} este mês` },
   viver: { e: '✨', n: 'Viver', msg: (b) => b.left > 0 ? `Ainda tem ${brl(b.left)} para curtir sem culpa` : b.left === 0 ? 'Curtiram tudo o que foi combinado 💛' : `Passou ${brl(-b.left)}. Que tal compensar no mês que vem?` },
 };
+// Caixinhas fixas + as que a família incluiu (dízimo, doação...). Viver fica por último: é o que sobra.
+const xmsg = (b) => b.used >= b.goal ? `Combinado cumprido: ${brl(b.used)} 💜` : b.used > 0 ? `Já foram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Combinado: ${brl(b.goal)} este mês`;
+const boxEmoji = (k) => ({ essencial: '🏠', viver: '✨', guardar: '🐷' })[k] || esc((S.family.extras || []).find(x => x.k === k)?.e || '🏠');
+function boxList() {
+  const ex = (S.family.extras || []).map((x, i) => [x.k, { e: x.e, n: x.n, msg: xmsg, extra: true }, 'x' + (i % 3)]);
+  return [['essencial', BOXES.essencial, 'essencial'], ['guardar', BOXES.guardar, 'guardar'], ...ex, ['viver', BOXES.viver, 'viver']];
+}
 function renderBoxes(boxes, income) {
   if (!income) { $('#boxes').innerHTML = `<div class="card boxes-empty">Lance as <b>entradas</b> do mês (salário, extras) e o Meio-Termo divide em <b>Essencial</b>, <b>Guardar</b> e <b>Viver</b> ✨</div>`; return; }
-  $('#boxes').innerHTML = Object.entries(BOXES).map(([k, B]) => {
-    const b = boxes[k], p = b.goal ? Math.min(100, b.used / b.goal * 100) : 0, over = k !== 'guardar' && b.left < 0;
-    return `<div class="card box ${k} ${over ? 'over' : ''}"><div class="emo">${B.e}</div>
-      <div class="t"><b>${B.n} <small style="color:var(--muted);font-weight:700">${b.pct}%</small></b><span class="num">${brl0(b.used)} / ${brl0(b.goal)}</span></div>
+  $('#boxes').innerHTML = boxList().map(([k, B, cls]) => {
+    const b = boxes[k]; if (!b) return '';
+    const p = b.goal ? Math.min(100, b.used / b.goal * 100) : 0, over = k !== 'guardar' && !B.extra && b.left < 0;
+    return `<div class="card box ${cls} ${over ? 'over' : ''}"><div class="emo">${esc(B.e)}</div>
+      <div class="t"><b>${esc(B.n)} <small style="color:var(--muted);font-weight:700">${b.pct}%</small></b><span class="num">${brl0(b.used)} / ${brl0(b.goal)}</span></div>
       <div class="bar"><i data-w="${p}"></i></div><div class="msg">${B.msg(b)}</div></div>`;
   }).join('');
   requestAnimationFrame(() => requestAnimationFrame(() => $$('#boxes .bar i').forEach(i => i.style.width = i.dataset.w + '%')));
@@ -569,28 +577,52 @@ async function pendingSheet() {
   bindRows(el);
 }
 function boxesSheet() {
-  const f = { e: S.family.pct_essencial, g: S.family.pct_guardar };
+  const f = { e: S.family.pct_essencial, g: S.family.pct_guardar, x: (S.family.extras || []).map(x => ({ ...x })) };
   const { el, close } = sheet(`<h2>Nosso acordo do mês${closeBtn}</h2>
     <p class="page-s" style="margin-top:-6px">Do que entra, quanto vai para cada caixinha? Combinem juntos 💜</p>
-    <div class="split"><i class="essencial"></i><i class="guardar"></i><i class="viver"></i></div>
-    <div class="slider-t"><span>🏠 Essencial</span><span id="pe"></span></div><input type="range" id="re" min="20" max="90" value="${f.e}">
+    <div class="split" id="split"></div>
+    <div class="slider-t"><span>🏠 Essencial</span><span id="pe"></span></div><input type="range" id="re" min="0" max="90" value="${f.e}">
     <div class="slider-t"><span>🐷 Guardar</span><span id="pg"></span></div><input type="range" id="rg" min="0" max="50" value="${f.g}">
+    <div id="xs"></div>
     <div class="slider-t"><span>✨ Viver (curtir sem culpa)</span><span id="pv"></span></div>
     <p class="hint" style="text-align:left">O Viver é o que sobra. É dinheiro para aproveitar, e usar faz parte do plano.</p>
-    <button class="btn" id="sv" style="margin-top:14px">Combinado!</button>`);
-  const paint = () => {
-    if (f.e + f.g > 100) f.g = 100 - f.e;
-    $('#rg', el).value = f.g;
-    const v = 100 - f.e - f.g;
-    $('#pe', el).textContent = f.e + '%'; $('#pg', el).textContent = f.g + '%'; $('#pv', el).textContent = v + '%';
-    const [a, b, c] = $$('.split i', el); a.style.width = f.e + '%'; b.style.width = f.g + '%'; c.style.width = v + '%';
+    <p class="hint" style="text-align:left;margin-top:14px"><b>Incluir uma caixinha</b> (ex.: 🙏 Dízimo, 🤲 Doação, 🎓 Estudos)</p>
+    <div class="addrow"><input id="xe" placeholder="🙏" maxlength="4" style="text-align:center"><input id="xn" placeholder="Nome da caixinha" maxlength="30"><button class="btn ghost sm" id="xadd">Incluir</button></div>
+    <button class="btn" id="sv" style="margin-top:8px">Combinado!</button>`);
+  const sum = () => f.e + f.g + f.x.reduce((a, x) => a + x.pct, 0);
+  const drawX = () => {
+    $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span>${esc(x.e)} ${esc(x.n)}</span><span><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
+      <input type="range" min="0" max="40" value="${x.pct}" data-r="${i}">`).join('');
+    $$('[data-r]', el).forEach(r => r.oninput = () => { const x = f.x[+r.dataset.r]; x.pct = +r.value; fit(x, 'pct'); paint(); });
+    $$('[data-d]', el).forEach(b => b.onclick = () => { Sound.play('del'); f.x.splice(+b.dataset.d, 1); drawX(); paint(); });
   };
-  $('#re', el).oninput = (e) => { f.e = +e.target.value; paint(); };
-  $('#rg', el).oninput = (e) => { f.g = +e.target.value; paint(); };
-  paint();
+  // se passar de 100%, o controle que mexeu volta até caber
+  const fit = (o, k) => { const over = sum() - 100; if (over > 0) o[k] -= over; };
+  const paint = () => {
+    $('#re', el).value = f.e; $('#rg', el).value = f.g;
+    f.x.forEach((x, i) => { $(`[data-r="${i}"]`, el).value = x.pct; $(`[data-p="${i}"]`, el).textContent = x.pct + '%'; });
+    const v = 100 - sum();
+    $('#pe', el).textContent = f.e + '%'; $('#pg', el).textContent = f.g + '%'; $('#pv', el).textContent = v + '%';
+    $('#split', el).innerHTML = `<i class="essencial" style="width:${f.e}%"></i><i class="guardar" style="width:${f.g}%"></i>` +
+      f.x.map((x, i) => `<i class="x${i % 3}" style="width:${x.pct}%"></i>`).join('') + `<i class="viver" style="width:${v}%"></i>`;
+  };
+  $('#re', el).oninput = (e) => { f.e = +e.target.value; fit(f, 'e'); paint(); };
+  $('#rg', el).oninput = (e) => { f.g = +e.target.value; fit(f, 'g'); paint(); };
+  $('#xadd', el).onclick = () => {
+    const n = $('#xn', el).value.trim();
+    if (!n) return $('#xn', el).focus();
+    f.x.push({ n, e: $('#xe', el).value.trim() || '💜', pct: Math.min(10, 100 - sum()) });
+    $('#xn', el).value = ''; $('#xe', el).value = '';
+    Sound.play('pop'); drawX(); paint();
+  };
+  drawX(); paint();
   $('#sv', el).onclick = async () => {
-    const body = { pct_essencial: f.e, pct_guardar: f.g, pct_viver: 100 - f.e - f.g };
-    try { await api('/api/family', { method: 'PUT', body }); Object.assign(S.family, body); Sound.play('piggy'); close(); loadMonth(); } catch (e) { oops(e); }
+    const body = { pct_essencial: f.e, pct_guardar: f.g, pct_viver: 100 - sum(), extras: f.x };
+    try {
+      await api('/api/family', { method: 'PUT', body });
+      Object.assign(S, await api('/api/me')); // traz as categorias novas das caixinhas
+      Sound.play('piggy'); close(); loadMonth();
+    } catch (e) { oops(e); }
   };
 }
 
@@ -643,7 +675,7 @@ function renderMe() {
       : `<button class="line" id="share">Convidar alguém <span>código ${esc(S.family.invite_code)}</span></button>`}
     </div>
     <div class="card set"><h4>Categorias</h4><div id="catL"></div>
-      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto"><option value="essencial">🏠</option><option value="viver">✨</option><option value="guardar">🐷</option></select></div>
+      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto"><option value="essencial">🏠</option><option value="viver">✨</option><option value="guardar">🐷</option>${(S.family.extras || []).map(x => `<option value="${x.k}">${esc(x.e)}</option>`).join("")}</select></div>
       <button class="btn ghost sm" id="addCat" style="margin-bottom:12px">Adicionar categoria</button></div>
     <div class="card set"><h4>Contas</h4><div id="accL"></div>
       <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
@@ -669,7 +701,7 @@ function renderMe() {
     else { await navigator.clipboard?.writeText(`${text}\n${inviteUrl}`); toast('📋 Convite copiado'); }
   };
   const lists = () => {
-    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><span>${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : { essencial: '🏠', viver: '✨', guardar: '🐷' }[c.box]}</small></span><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><span>${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : boxEmoji(c.box)}</small></span><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><span>${esc(a.emoji)} ${esc(a.name)}</span><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
     $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));

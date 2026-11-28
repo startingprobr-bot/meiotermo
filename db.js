@@ -27,7 +27,7 @@ const SCHEMA = [
   sort INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS categories (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL,
-  kind ENUM('in','out') NOT NULL, box ENUM('essencial','guardar','viver') NULL,
+  kind ENUM('in','out') NOT NULL, box VARCHAR(20) NULL,
   sort INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS receipts (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, store VARCHAR(120) NULL, total DECIMAL(12,2) NULL,
@@ -60,6 +60,7 @@ const SCHEMA = [
 // Colunas novas em tabelas que já existem no servidor
 const COLUMNS = [
   ['families', 'about', 'TEXT NULL'], // "Nossa casa": quantas pessoas, crianças, rotina de compras
+  ['families', 'extras', 'TEXT NULL'], // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];
 
 const DEFAULT_ACCOUNTS = [['Dinheiro', '💵'], ['Conta', '🏦'], ['Cartão', '💳'], ['Pix', '⚡']];
@@ -89,6 +90,9 @@ async function migrate() {
     const [[x]] = await pool.query('SELECT COUNT(*) n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [t, c]);
     if (!x.n) await pool.query(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
+  // categorias podem apontar para caixinhas novas, então box deixa de ser lista fixa
+  const [[b]] = await pool.query("SELECT DATA_TYPE t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='categories' AND COLUMN_NAME='box'");
+  if (b && b.t === 'enum') await pool.query('ALTER TABLE categories MODIFY box VARCHAR(20) NULL');
 }
 
 async function getSetting(k) { const [[r]] = await pool.query('SELECT v FROM settings WHERE k=?', [k]); return r ? r.v : null; }

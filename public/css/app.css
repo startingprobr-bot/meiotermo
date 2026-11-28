@@ -94,6 +94,12 @@ svg.i { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-widt
 .box.essencial .emo { background: var(--sky-l); } .box.essencial .bar i { background: linear-gradient(90deg, var(--sky), #7FB8EC); }
 .box.guardar .emo { background: var(--mint-l); } .box.guardar .bar i { background: linear-gradient(90deg, var(--mint), #6CC9A6); }
 .box.viver .emo { background: var(--butter-l); } .box.viver .bar i { background: linear-gradient(90deg, var(--butter), var(--pink)); }
+.box.x0 .emo { background: var(--lav-l); } .box.x0 .bar i { background: linear-gradient(90deg, var(--lav), #9E8CF0); }
+.box.x1 .emo { background: var(--pink-l); } .box.x1 .bar i { background: linear-gradient(90deg, var(--pink), #EE93A9); }
+.box.x2 .emo { background: var(--peach-l); } .box.x2 .bar i { background: linear-gradient(90deg, var(--peach), #F09A86); }
+.split .x0 { background: var(--lav); } .split .x1 { background: var(--pink); } .split .x2 { background: var(--peach); }
+.xdel { color: var(--muted); vertical-align: middle; }
+.xdel svg { width: 14px; height: 14px; }
 .box.over .bar i { background: linear-gradient(90deg, var(--peach), var(--peach-d)); }
 .boxes-empty { padding: 16px; font-size: 13.5px; color: var(--soft); text-align: center; }
 
