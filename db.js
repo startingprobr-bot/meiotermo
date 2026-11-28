@@ -23,7 +23,7 @@ const SCHEMA = [
   style ENUM('poupador','equilibrado','vivedor') NOT NULL DEFAULT 'equilibrado', about VARCHAR(500) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS accounts (
-  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL DEFAULT '💳',
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL DEFAULT 'i:Card',
   sort INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
 `CREATE TABLE IF NOT EXISTS categories (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, emoji VARCHAR(16) NOT NULL,
@@ -65,14 +65,14 @@ const COLUMNS = [
   ['txs', 'ext_id', 'VARCHAR(64) NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];
 
-const DEFAULT_ACCOUNTS = [['Dinheiro', '💵'], ['Conta', '🏦'], ['Cartão', '💳'], ['Pix', '⚡']];
+const DEFAULT_ACCOUNTS = [['Dinheiro', 'i:Money'], ['Conta', 'i:Bank'], ['Cartão', 'i:Card'], ['Pix', 'i:Flash']];
 const DEFAULT_CATEGORIES = [
-  ['Mercado', '🛒', 'out', 'essencial'], ['Casa', '🏠', 'out', 'essencial'], ['Contas', '💡', 'out', 'essencial'],
-  ['Transporte', '🚗', 'out', 'essencial'], ['Saúde', '💊', 'out', 'essencial'], ['Educação', '📚', 'out', 'essencial'],
-  ['Lanche e delivery', '🍕', 'out', 'viver'], ['Passeio', '🎡', 'out', 'viver'], ['Compras', '🛍️', 'out', 'viver'],
-  ['Presentes', '🎁', 'out', 'viver'], ['Cuidados', '💅', 'out', 'viver'], ['Guardar', '🐷', 'out', 'guardar'],
-  ['Outros', '📦', 'out', 'essencial'],
-  ['Salário', '💼', 'in', null], ['Extra', '✨', 'in', null], ['Reembolso', '↩️', 'in', null], ['Presente', '🎀', 'in', null],
+  ['Mercado', 'i:ShoppingCart', 'out', 'essencial'], ['Casa', 'i:Home2', 'out', 'essencial'], ['Contas', 'i:Bill', 'out', 'essencial'],
+  ['Transporte', 'i:Car', 'out', 'essencial'], ['Saúde', 'i:Health', 'out', 'essencial'], ['Educação', 'i:Book1', 'out', 'essencial'],
+  ['Lanche e delivery', 'i:Coffee', 'out', 'viver'], ['Passeio', 'i:Ticket', 'out', 'viver'], ['Compras', 'i:Bag2', 'out', 'viver'],
+  ['Presentes', 'i:Gift', 'out', 'viver'], ['Cuidados', 'i:Brush', 'out', 'viver'], ['Guardar', 'i:Strongbox2', 'out', 'guardar'],
+  ['Outros', 'i:Box', 'out', 'essencial'],
+  ['Salário', 'i:Briefcase', 'in', null], ['Extra', 'i:MagicStar', 'in', null], ['Reembolso', 'i:MoneyChange', 'in', null], ['Presente', 'i:Lovely', 'in', null],
 ];
 
 async function seedFamily(fid) {
@@ -86,6 +86,8 @@ async function ensureDatabase() {
   await c.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME || 'meiotermo'}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await c.end();
 }
+// Ícones Iconsax no lugar dos emojis padrão antigos (o que a família trocou à mão fica como está)
+const OLD_EMOJI = {"💵":"i:Money","🏦":"i:Bank","💳":"i:Card","⚡":"i:Flash","🛒":"i:ShoppingCart","🏠":"i:Home2","💡":"i:Bill","🚗":"i:Car","💊":"i:Health","📚":"i:Book1","🍕":"i:Coffee","🎡":"i:Ticket","🛍️":"i:Bag2","🎁":"i:Gift","💅":"i:Brush","🐷":"i:Strongbox2","📦":"i:Box","💼":"i:Briefcase","✨":"i:MagicStar","↩️":"i:MoneyChange","🎀":"i:Lovely"};
 async function migrate() {
   for (const sql of SCHEMA) await pool.query(sql);
   for (const [t, c, def] of COLUMNS) {
@@ -95,6 +97,7 @@ async function migrate() {
   // categorias podem apontar para caixinhas novas, então box deixa de ser lista fixa
   const [[b]] = await pool.query("SELECT DATA_TYPE t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='categories' AND COLUMN_NAME='box'");
   if (b && b.t === 'enum') await pool.query('ALTER TABLE categories MODIFY box VARCHAR(20) NULL');
+  for (const [e, i] of Object.entries(OLD_EMOJI)) for (const t of ['categories', 'accounts']) await pool.query(`UPDATE ${t} SET emoji=? WHERE emoji=?`, [i, e]);
 }
 
 async function getSetting(k) { const [[r]] = await pool.query('SELECT v FROM settings WHERE k=?', [k]); return r ? r.v : null; }

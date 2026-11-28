@@ -131,7 +131,7 @@ app.put('/api/family', auth, wrap(async (req, res) => {
   const ex = (Array.isArray(req.body.extras) ? req.body.extras : old).slice(0, 6)
     .map((x) => { const was = old.find(o => o.k === x.k);
       return { k: was ? x.k : 'x' + crypto.randomBytes(3).toString('hex'),
-        n: (String(x.n || '').trim() || was?.n || '').slice(0, 30), e: String(x.e || '').trim().slice(0, 8) || '💜', pct: pct(x.pct) }; })
+        n: (String(x.n || '').trim() || was?.n || '').slice(0, 30), e: String(x.e || '').trim().slice(0, 16) || 'i:Lovely', pct: pct(x.pct) }; })
     .filter(x => x.n);
   if (p[0] + p[1] + p[2] + ex.reduce((a, x) => a + x.pct, 0) !== 100) throw bad('As caixinhas precisam somar 100%');
   for (const x of ex) if (!old.some(o => o.k === x.k)) // caixinha nova já ganha sua categoria
@@ -150,13 +150,13 @@ app.post('/api/categories', auth, wrap(async (req, res) => {
   const [[f]] = await pool.query('SELECT extras FROM families WHERE id=?', [req.session.fid]);
   const keys = ['essencial', 'guardar', 'viver', ...parseExtras(f.extras).map(x => x.k)];
   const [r] = await pool.query('INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,?,?,?,?,99)', [req.session.fid,
-    String(name).trim().slice(0, 40), String(emoji || '🏷️').slice(0, 8), kind === 'in' ? 'in' : 'out',
+    String(name).trim().slice(0, 40), String(emoji || '🏷️').slice(0, 16), kind === 'in' ? 'in' : 'out',
     kind === 'in' ? null : (keys.includes(box) ? box : 'essencial')]);
   res.json({ id: r.insertId });
 }));
 app.post('/api/accounts', auth, wrap(async (req, res) => {
   if (!String(req.body.name || '').trim()) throw bad('Dê um nome');
-  const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,initial,sort) VALUES (?,?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 8), money(req.body.initial)]);
+  const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,initial,sort) VALUES (?,?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 16), money(req.body.initial)]);
   res.json({ id: r.insertId });
 }));
 // "Quanto vocês têm hoje?": define o saldo inicial de várias contas de uma vez
@@ -166,7 +166,7 @@ app.put('/api/accounts/initial', auth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 app.put('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
-  const fid = req.session.fid, name = String(req.body.name || '').trim().slice(0, 40), emoji = String(req.body.emoji || '').trim().slice(0, 8);
+  const fid = req.session.fid, name = String(req.body.name || '').trim().slice(0, 40), emoji = String(req.body.emoji || '').trim().slice(0, 16);
   if (!name) throw bad('Dê um nome');
   if (req.params.kind === 'accounts') {
     await pool.query('UPDATE accounts SET name=?,emoji=?,initial=IF(? IS NULL,initial,?) WHERE id=? AND family_id=?',

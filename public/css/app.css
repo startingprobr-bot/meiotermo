@@ -380,3 +380,29 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 .imp-row .num { font-weight: 900; font-size: 14px; white-space: nowrap; }
 .imp-row .num.in { color: var(--mint-d); }
 .imp-row input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--lav-d); }
+
+/* ---------- Ícones Iconsax (contorno arredondado) ---------- */
+.ix { width: 56%; height: 56%; display: block; fill: none; }
+.cat span .ix, .ti .ix { width: 60%; height: 60%; }
+.nav .i .b { display: none; }
+.nav button.on .i .l { display: none; }
+.nav button.on .i .b { display: inline; }
+/* a cor do traço segue a caixinha (mesma regra do fundo, veja DESIGN.md) */
+.tn-entrada, .tn-guardar, .box.guardar .emo { color: var(--mint-d); }
+.tn-essencial, .box.essencial .emo { color: var(--sky-d); }
+.tn-viver, .box.viver .emo { color: var(--butter-d); }
+.tn-x0, .box.x0 .emo { color: var(--lav-d); }
+.tn-x1, .box.x1 .emo { color: #C95A7C; }
+.tn-x2, .box.x2 .emo { color: var(--peach-d); }
+.tn-conta { color: var(--soft); }
+.det-head .emo { color: var(--lav-d); }
+.chip .ix, .from .ix, .cat-h .ix { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; }
+.pickb { width: 48px; height: 46px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; display: grid; place-items: center; font-size: 22px; color: var(--lav-d); }
+.pickb.sm { width: 36px; height: 34px; border-radius: 11px; font-size: 17px; flex: none; }
+.pickb .ix { width: 24px; height: 24px; }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.icon-grid button { aspect-ratio: 1; border-radius: 16px; background: #fff; display: grid; place-items: center; color: var(--ink); border: 1.5px solid transparent; transition: all .2s var(--ease); }
+.icon-grid button .ix { width: 26px; height: 26px; }
+.icon-grid button:active { transform: scale(.9); }
+.icon-grid button.on { background: var(--lav-l); border-color: var(--lav); color: var(--lav-d); }
+.tx .emo .ix { width: 50%; height: 50%; margin: -5px 0 0 -5px; }

@@ -42,7 +42,13 @@ const ICONS = {
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-4M8.2 13l7.6 4"/>',
   spark: '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
 };
-const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const ic = (n) => { const k = ISAX_UI[n];
+  return `<svg class="i ${k ? 'isax' : ''}" viewBox="0 0 24 24" aria-hidden="true">${k ? ISAX[k] : ICONS[n]}</svg>`; };
+// menu de baixo: contorno normal e, na aba ativa, o mesmo ícone em duas cores
+const icNav = (n) => { const k = ISAX_UI[n]; return `<svg class="i isax" viewBox="0 0 24 24" aria-hidden="true"><g class="l">${ISAX[k]}</g><g class="b">${ISAX_BULK[k] || ISAX[k]}</g></svg>`; };
+// Ícone de categoria/conta/caixinha: "i:Nome" é um ícone Iconsax; qualquer outra coisa é emoji
+const emo = (v) => String(v || '').startsWith('i:') && ISAX[v.slice(2)] ? `<svg class="ix" viewBox="0 0 24 24" aria-hidden="true">${ISAX[v.slice(2)]}</svg>` : esc(v || '');
+const emoT = (v) => String(v || '').startsWith('i:') ? '' : (v || ''); // para textos e listas de opção, onde desenho não cabe
 
 async function api(url, opts = {}) {
   const r = await fetch(url, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
@@ -174,11 +180,11 @@ addEventListener('hashchange', route);
 function renderShell() {
   $('#app').innerHTML = `<main class="wrap" id="main"></main>
   <nav class="nav">
-    <button data-tab="home" aria-label="Início">${ic('home')}</button>
-    <button data-tab="tips" aria-label="Conselhos">${ic('tips')}<i class="badge hide" id="tipBadge"></i></button>
+    <button data-tab="home" aria-label="Início">${icNav('home')}</button>
+    <button data-tab="tips" aria-label="Conselhos">${icNav('tips')}<i class="badge hide" id="tipBadge"></i></button>
     <button class="plus" id="plus" aria-label="Novo lançamento">${ic('plus')}</button>
-    <button class="cam" id="cam" aria-label="Ler nota fiscal">${ic('cam')}</button>
-    <button data-tab="me" aria-label="Eu">${ic('user')}</button>
+    <button class="cam" id="cam" aria-label="Ler nota fiscal">${icNav('cam')}</button>
+    <button data-tab="me" aria-label="Eu">${icNav('user')}</button>
   </nav>
   <input type="file" accept="image/*" capture="environment" id="camInput" hidden>
   <input type="file" accept="image/*" id="galInput" hidden>`;
@@ -262,9 +268,9 @@ async function loadMonth() {
 }
 
 const BOXES = {
-  essencial: { e: '🏠', n: 'Essencial', msg: (b) => b.left >= 0 ? `Cabem mais ${brl(b.left)} nas contas da vida` : `Passou ${brl(-b.left)} do combinado. Tudo bem, dá para ajustar.` },
-  guardar: { e: '🐷', n: 'Guardar', msg: (b) => b.used >= b.goal ? `Meta batida! Vocês guardaram ${brl(b.used)} 🎉` : b.used > 0 ? `Já guardaram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Meta: guardar ${brl(b.goal)} este mês` },
-  viver: { e: '✨', n: 'Viver', msg: (b) => b.left > 0 ? `Ainda tem ${brl(b.left)} para curtir sem culpa` : b.left === 0 ? 'Curtiram tudo o que foi combinado 💛' : `Passou ${brl(-b.left)}. Que tal compensar no mês que vem?` },
+  essencial: { e: 'i:Home2', n: 'Essencial', msg: (b) => b.left >= 0 ? `Cabem mais ${brl(b.left)} nas contas da vida` : `Passou ${brl(-b.left)} do combinado. Tudo bem, dá para ajustar.` },
+  guardar: { e: 'i:Strongbox2', n: 'Guardar', msg: (b) => b.used >= b.goal ? `Meta batida! Vocês guardaram ${brl(b.used)} 🎉` : b.used > 0 ? `Já guardaram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Meta: guardar ${brl(b.goal)} este mês` },
+  viver: { e: 'i:MagicStar', n: 'Viver', msg: (b) => b.left > 0 ? `Ainda tem ${brl(b.left)} para curtir sem culpa` : b.left === 0 ? 'Curtiram tudo o que foi combinado 💛' : `Passou ${brl(-b.left)}. Que tal compensar no mês que vem?` },
 };
 // Caixinhas fixas + as que a família incluiu (dízimo, doação...). Viver fica por último: é o que sobra.
 const xmsg = (b) => b.used >= b.goal ? `Combinado cumprido: ${brl(b.used)} 💜` : b.used > 0 ? `Já foram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Combinado: ${brl(b.goal)} este mês`;
@@ -279,16 +285,16 @@ function catGroups(kind) {
   const cats = S.categories.filter(c => c.kind === kind);
   if (kind === 'in') return [{ cls: 'entrada', label: '', cats }];
   const keys = boxList().map(b => b[0]);
-  return boxList().map(([k, B, cls]) => ({ k, cls, label: `${esc(B.e)} ${esc(B.n)}`,
+  return boxList().map(([k, B, cls]) => ({ k, cls, label: `${emo(B.e)} ${esc(B.n)}`, name: B.n,
     cats: cats.filter(c => (keys.includes(c.box) ? c.box : 'essencial') === k) })).filter(g => g.cats.length);
 }
-const boxOptions = (sel) => boxList().map(([k, B]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(B.e)} ${esc(B.n)}</option>`).join('');
+const boxOptions = (sel) => boxList().map(([k, B]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(emoT(B.e))} ${esc(B.n)}</option>`).join('');
 function renderBoxes(boxes, income) {
   if (!income) { $('#boxes').innerHTML = `<div class="card boxes-empty">Lance as <b>entradas</b> do mês (salário, extras) e o Tindin divide em <b>Essencial</b>, <b>Guardar</b> e <b>Viver</b> ✨</div>`; return; }
   $('#boxes').innerHTML = boxList().map(([k, B, cls]) => {
     const b = boxes[k]; if (!b) return '';
     const p = b.goal ? Math.min(100, b.used / b.goal * 100) : 0, over = k !== 'guardar' && !B.extra && b.left < 0;
-    return `<div class="card box ${cls} ${over ? 'over' : ''}"><div class="emo">${esc(B.e)}</div>
+    return `<div class="card box ${cls} ${over ? 'over' : ''}"><div class="emo">${emo(B.e)}</div>
       <div class="t"><b>${esc(B.n)} <small style="color:var(--muted);font-weight:700">${b.pct}%</small></b><span class="num">${brl0(b.used)} / ${brl0(b.goal)}</span></div>
       <div class="bar"><i data-w="${p}"></i></div><div class="msg">${B.msg(b)}</div></div>`;
   }).join('');
@@ -298,7 +304,7 @@ function renderBoxes(boxes, income) {
 function txRow(t, i = 0) {
   const who = memberOf(t.member_id);
   return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
-    <div class="emo tn-${tone(t.box, t.type)}">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
+    <div class="emo tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || (t.type === 'in' ? 'i:MoneyRecive' : 'i:MoneySend'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
     <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
       ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? '<span class="tag nota">🧾 nota</span>' : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
@@ -352,7 +358,7 @@ function txForm(t = null, preset = {}) {
     const cats = S.categories.filter(c => c.kind === f.type);
     if (!cats.some(c => c.id === f.category_id)) f.category_id = null;
     $('#cats', el).innerHTML = catGroups(f.type).map(g => `${g.label ? `<div class="cat-h">${g.label}</div>` : ''}<div class="cats">${g.cats.map(c =>
-      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span class="tn-${g.cls}">${esc(c.emoji)}</span>${esc(c.name)}</button>`).join('')}</div>`).join('');
+      `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span class="tn-${g.cls}">${emo(c.emoji)}</span>${esc(c.name)}</button>`).join('')}</div>`).join('');
     $$('#cats .cat', el).forEach(b => b.onclick = () => {
       f.category_id = +b.dataset.c; Sound.play('tap'); vibrate(6);
       $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b));
@@ -368,7 +374,7 @@ function txForm(t = null, preset = {}) {
     $$('#dates [data-d]', el).forEach(b => b.onclick = () => { f.date = b.dataset.d; Sound.play('tap'); paintDates(); });
     $('#dpick', el).onchange = (e) => { if (e.target.value) { f.date = e.target.value; paintDates(); } };
   };
-  $('#accs', el).innerHTML = S.accounts.map(a => `<button class="chip ${a.id === f.account_id ? 'on' : ''}" data-a="${a.id}">${esc(a.emoji)} ${esc(a.name)}</button>`).join('');
+  $('#accs', el).innerHTML = S.accounts.map(a => `<button class="chip ${a.id === f.account_id ? 'on' : ''}" data-a="${a.id}">${emo(a.emoji)} ${esc(a.name)}</button>`).join('');
   $$('#accs .chip', el).forEach(b => b.onclick = () => { f.account_id = +b.dataset.a; Sound.play('tap'); $$('#accs .chip', el).forEach(x => x.classList.toggle('on', x === b)); });
   $$('#seg button', el).forEach(b => b.onclick = () => { if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); paint(); });
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
@@ -493,7 +499,7 @@ async function openTx(id, opts = {}) {
   let t; try { t = await api('/api/tx/' + id); } catch (e) { return oops(e); }
   const who = memberOf(t.member_id);
   const { el, close } = sheet(`<h2><span></span>${closeBtn}</h2>
-    <div class="det-head ${t.type}"><div class="emo">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}</div>
+    <div class="det-head ${t.type}"><div class="emo">${emo(t.cat_emoji || (t.type === 'in' ? 'i:MoneyRecive' : 'i:MoneySend'))}</div>
       <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div><p>${esc(t.description)}</p></div>
     <div id="adv"></div>
     ${t.receipt ? receiptHtml(t.receipt) : ''}
@@ -600,14 +606,14 @@ function boxesSheet() {
     <div class="slider-t"><span>✨ Viver (curtir sem culpa)</span><span id="pv"></span></div>
     <p class="hint" style="text-align:left">O Viver é o que sobra. É dinheiro para aproveitar, e usar faz parte do plano.</p>
     <p class="hint" style="text-align:left;margin-top:14px"><b>Incluir uma caixinha</b> (ex.: 🙏 Dízimo, 🤲 Doação, 🎓 Estudos)</p>
-    <div class="addrow"><input id="xe" placeholder="🙏" maxlength="4" style="text-align:center"><input id="xn" placeholder="Nome da caixinha" maxlength="30"><button class="btn ghost sm" id="xadd">Incluir</button></div>
+    <div class="addrow"><button class="pickb" id="xe" data-v="i:Lovely" aria-label="Escolher ícone">${emo('i:Lovely')}</button><input id="xn" placeholder="Nome da caixinha" maxlength="30"><button class="btn ghost sm" id="xadd">Incluir</button></div>
     <button class="btn" id="sv" style="margin-top:8px">Combinado!</button>`);
   const sum = () => f.e + f.g + f.x.reduce((a, x) => a + x.pct, 0);
   const drawX = () => {
-    $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span class="xname"><input value="${esc(x.e)}" data-xe="${i}" maxlength="8" aria-label="Emoji"><input value="${esc(x.n)}" data-xn="${i}" maxlength="30" aria-label="Nome"></span><span style="white-space:nowrap"><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
+    $('#xs', el).innerHTML = f.x.map((x, i) => `<div class="slider-t"><span class="xname"><button class="pickb sm" data-xe="${i}" data-v="${esc(x.e)}" aria-label="Trocar ícone">${emo(x.e)}</button><input value="${esc(x.n)}" data-xn="${i}" maxlength="30" aria-label="Nome"></span><span style="white-space:nowrap"><b data-p="${i}"></b> <button class="xdel" data-d="${i}" aria-label="Tirar">${ic('x')}</button></span></div>
       <input type="range" min="0" max="40" value="${x.pct}" data-r="${i}">`).join('');
     $$('[data-r]', el).forEach(r => r.oninput = () => { const x = f.x[+r.dataset.r]; x.pct = +r.value; fit(x, 'pct'); paint(); });
-    $$('[data-xe]', el).forEach(t => t.oninput = () => { f.x[+t.dataset.xe].e = t.value.trim() || '💜'; });
+    $('[data-xe]', el).forEach(t => t.onclick = () => pickIcon(t, (v) => { f.x[+t.dataset.xe].e = v; }));
     $$('[data-xn]', el).forEach(t => t.oninput = () => { f.x[+t.dataset.xn].n = t.value; });
     $$('[data-d]', el).forEach(b => b.onclick = () => { Sound.play('del'); f.x.splice(+b.dataset.d, 1); drawX(); paint(); });
   };
@@ -626,10 +632,11 @@ function boxesSheet() {
   $('#xadd', el).onclick = () => {
     const n = $('#xn', el).value.trim();
     if (!n) return $('#xn', el).focus();
-    f.x.push({ n, e: $('#xe', el).value.trim() || '💜', pct: Math.min(10, 100 - sum()) });
-    $('#xn', el).value = ''; $('#xe', el).value = '';
+    f.x.push({ n, e: $('#xe', el).dataset.v, pct: Math.min(10, 100 - sum()) });
+    $('#xn', el).value = '';
     Sound.play('pop'); drawX(); paint();
   };
+  $('#xe', el).onclick = () => pickIcon($('#xe', el));
   drawX(); paint();
   $('#sv', el).onclick = async () => {
     const body = { pct_essencial: f.e, pct_guardar: f.g, pct_viver: 100 - sum(), extras: f.x };
@@ -648,7 +655,7 @@ async function renderTips() {
   try {
     const { items } = await api('/api/advice');
     $('#tl').innerHTML = items.length ? items.map((a, i) => `<div class="advice" data-id="${a.tx_id}" style="animation-delay:${i * 40}ms">
-      <span class="from">${esc(a.cat_emoji || '')} ${esc(a.description)} · ${a.type === 'in' ? '+' : '-'}${brl(a.amount)}</span>${adviceHtml(a.body)}</div>`).join('')
+      <span class="from">${emo(a.cat_emoji || '')} ${esc(a.description)} · ${a.type === 'in' ? '+' : '-'}${brl(a.amount)}</span>${adviceHtml(a.body)}</div>`).join('')
       : `<div class="card empty"><span class="big-emo">💡</span><b>Ainda sem conselhos</b><p>A cada lançamento, o Tindin manda uma ideia só para você.</p></div>`;
     $$('#tl .advice').forEach(c => c.onclick = () => { Sound.play('tap'); openTx(+c.dataset.id); });
   } catch (e) { oops(e); }
@@ -693,13 +700,13 @@ function renderMe() {
       <p class="hint" style="text-align:left;margin:-4px 0 4px">Cada categoria mora numa caixinha do acordo, e o ícone ganha a cor dela. Toque numa para mudar.</p>
       <div id="catL"></div>
       <div class="edit-box" style="margin:14px 0 12px"><b class="mini" style="margin-top:0">Nova categoria de saída</b>
-        <div class="addrow" style="grid-template-columns:56px 1fr;margin:6px 0 0"><input id="ce" placeholder="🏷️" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="cn" placeholder="Ex.: Pet, Farmácia…" aria-label="Nome"></div>
+        <div class="addrow" style="grid-template-columns:56px 1fr;margin:6px 0 0"><button class="pickb" id="ce" data-v="i:Tag" aria-label="Escolher ícone">${emo('i:Tag')}</button><input id="cn" placeholder="Ex.: Pet, Farmácia…" aria-label="Nome"></div>
         <label class="mini">Faz parte da caixinha</label><select id="cb">${boxOptions('essencial')}</select>
         <button class="btn ghost sm" id="addCat" style="margin-top:10px">Adicionar categoria</button></div></div>
     <div class="card set"><h4>Contas</h4>
       <div class="btns" style="margin:4px 0 8px"><button class="btn ghost sm" id="iniB">💰 Saldo de hoje</button><button class="btn ghost sm" id="impB">📥 Importar extrato</button></div>
       <div id="accL"></div>
-      <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
+      <div class="addrow" style="grid-template-columns:64px 1fr"><button class="pickb" id="ae" data-v="i:Card" aria-label="Escolher ícone">${emo('i:Card')}</button><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
       <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa conta para trocar o emoji ou o nome.</p>
       <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></div>
   </div></div>`;
@@ -723,10 +730,10 @@ function renderMe() {
     else { await navigator.clipboard?.writeText(`${text}\n${inviteUrl}`); toast('📋 Convite copiado'); }
   };
   const lists = () => {
-    const row = (c, cls) => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}"><span class="ti tn-${cls}">${esc(c.emoji)}</span>${esc(c.name)} <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`;
+    const row = (c, cls) => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}"><span class="ti tn-${cls}">${emo(c.emoji)}</span>${esc(c.name)} <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`;
     $('#catL').innerHTML = catGroups('out').map(g => `<div class="cat-h">${g.label}</div>${g.cats.map(c => row(c, g.cls)).join('')}`).join('') +
       `<div class="cat-h">💰 Entradas</div>${catGroups('in')[0].cats.map(c => row(c, 'entrada')).join('')}`;
-    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}"><span class="ti tn-conta">${esc(a.emoji)}</span>${esc(a.name)} <i class="pen">✏️</i><span class="acc-bal num ${a.balance < 0 ? 'neg' : ''}">${brl(a.balance)}</span></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}"><span class="ti tn-conta">${emo(a.emoji)}</span>${esc(a.name)} <i class="pen">✏️</i><span class="acc-bal num ${a.balance < 0 ? 'neg' : ''}">${brl(a.balance)}</span></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
     $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));
     $$('[data-ec]').forEach(b => b.onclick = () => editItem(b.closest('.mgr'), 'categories', S.categories.find(c => c.id === +b.dataset.ec)));
@@ -737,12 +744,12 @@ function renderMe() {
     Sound.play('tap');
     const withBox = kind === 'categories' && it.kind === 'out';
     row.outerHTML = `<div class="edit-box" id="ed"><div class="addrow" style="grid-template-columns:56px 1fr auto;margin:0">
-      <input id="ee" value="${esc(it.emoji)}" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="en" value="${esc(it.name)}" maxlength="40" aria-label="Nome">
+      <button class="pickb" id="ee" data-v="${esc(it.emoji)}" aria-label="Trocar ícone">${emo(it.emoji)}</button><input id="en" value="${esc(it.name)}" maxlength="40" aria-label="Nome">
       <button class="btn sm" id="eok">Salvar</button></div>
       ${withBox ? `<label class="mini">Faz parte da caixinha</label><select id="eb">${boxOptions(it.box)}</select>` : ''}</div>`;
-    $('#ee').focus(); $('#ee').select();
+    $('#ee').onclick = () => pickIcon($('#ee'));
     $('#eok').onclick = async () => {
-      const body = { name: $('#en').value, emoji: $('#ee').value, box: withBox ? $('#eb').value : undefined };
+      const body = { name: $('#en').value, emoji: $('#ee').dataset.v, box: withBox ? $('#eb').value : undefined };
       try { await api(`/api/${kind}/${it.id}`, { method: 'PUT', body }); Object.assign(S, await api('/api/me')); Sound.play('save'); lists(); } catch (e) { oops(e); }
     };
   };
@@ -751,11 +758,12 @@ function renderMe() {
     try { await api(`/api/${kind}/${id}`, { method: 'DELETE' }); S[kind] = S[kind].filter(x => x.id !== id); Sound.play('del'); lists(); } catch (e) { oops(e); }
   };
   $('#addCat').onclick = async () => {
-    try { await api('/api/categories', { body: { name: $('#cn').value, emoji: $('#ce').value || '🏷️', kind: 'out', box: $('#cb').value } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
+    try { await api('/api/categories', { body: { name: $('#cn').value, emoji: $('#ce').dataset.v, kind: 'out', box: $('#cb').value } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
   };
+  $('#ce').onclick = () => pickIcon($('#ce')); $('#ae').onclick = () => pickIcon($('#ae'));
   $('#iniB').onclick = initialSheet; $('#impB').onclick = importSheet;
   $('#addAcc').onclick = async () => {
-    try { await api('/api/accounts', { body: { name: $('#an').value, emoji: $('#ae').value || '💳' } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
+    try { await api('/api/accounts', { body: { name: $('#an').value, emoji: $('#ae').dataset.v } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
   };
   lists();
 }
@@ -828,3 +836,15 @@ async function pollNotices() {
 
 document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });
 boot();
+
+// ---------- Seletor de ícones (Iconsax) ou emoji ----------
+function pickIcon(btn, onPick) {
+  const cur = btn.dataset.v || '';
+  const { el, close } = sheet(`<h2>Escolha um ícone${closeBtn}</h2>
+    <div class="icon-grid">${ISAX_PICK.map(n => `<button data-i="i:${n}" class="${cur === 'i:' + n ? 'on' : ''}" aria-label="${n}">${emo('i:' + n)}</button>`).join('')}</div>
+    <label class="mini">Prefere um emoji? Digite aqui</label>
+    <div class="addrow" style="grid-template-columns:1fr auto;margin-top:0"><input id="pe" maxlength="8" value="${cur.startsWith('i:') ? '' : esc(cur)}" placeholder="😀"><button class="btn sm" id="pok">Usar</button></div>`);
+  const done = (v) => { if (!v) return; btn.dataset.v = v; btn.innerHTML = emo(v); onPick?.(v); Sound.play('pop'); close(); };
+  $$('[data-i]', el).forEach(b => b.onclick = () => done(b.dataset.i));
+  $('#pok', el).onclick = () => done($('#pe', el).value.trim());
+}

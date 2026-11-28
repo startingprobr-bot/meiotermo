@@ -90,14 +90,14 @@ function importSheet() {
     draw(guess);
   };
   const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const opts = (kind, sel) => catGroups(kind).map(g => `<optgroup label="${g.label || 'Entradas'}">${g.cats.map(c =>
-    `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const opts = (kind, sel) => catGroups(kind).map(g => `<optgroup label="${esc(g.name || 'Entradas')}">${g.cats.map(c =>
+    `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(emoT(c.emoji))} ${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
   const sign = (r) => flip ? -r.amount : r.amount;
   const draw = (acc) => {
     const dups = rows.filter(r => r.dup).length;
     $('#imp', el).innerHTML = `
       <label class="mini" style="margin-top:0">Esses lançamentos são de qual conta?</label>
-      <select id="impA">${S.accounts.map(a => `<option value="${a.id}" ${a.id === acc ? 'selected' : ''}>${esc(a.emoji)} ${esc(a.name)}</option>`).join('')}</select>
+      <select id="impA">${S.accounts.map(a => `<option value="${a.id}" ${a.id === acc ? 'selected' : ''}>${esc(emoT(a.emoji))} ${esc(a.name)}</option>`).join('')}</select>
       <p class="hint" style="text-align:left;margin:10px 0 4px">${rows.length} lançamentos${dups ? ` · ${dups} já estavam no Tindin (desmarcados)` : ''}. Toque no ícone para trocar a categoria.</p>
       <button class="line" id="flip" style="padding:6px 0">Entradas e saídas vieram trocadas? <span>inverter</span></button>
       <div class="imp-list" id="impL"></div>
@@ -106,7 +106,7 @@ function importSheet() {
       $('#impL', el).innerHTML = rows.map((r, i) => {
         const v = sign(r), kind = v >= 0 ? 'in' : 'out', cat = S.categories.find(c => c.id === r.category_id && c.kind === kind);
         return `<div class="imp-row ${r.on ? '' : 'off'}">
-          <label class="ti tn-${tone(cat?.box, kind)}">${esc(cat?.emoji || '🏷️')}<select data-c="${i}" aria-label="Categoria">${opts(kind, cat?.id)}</select></label>
+          <label class="ti tn-${tone(cat?.box, kind)}">${emo(cat?.emoji || 'i:Tag')}<select data-c="${i}" aria-label="Categoria">${opts(kind, cat?.id)}</select></label>
           <div class="mid"><b>${esc(r.description)}</b><small>${dayLabel(r.date)}${cat ? ' · ' + esc(cat.name) : ''}${r.dup ? ' · já importado' : ''}</small></div>
           <span class="num ${kind}">${v >= 0 ? '+' : '-'} ${brl(Math.abs(v))}</span>
           <input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} aria-label="Importar esta linha"></div>`;
@@ -135,7 +135,7 @@ function importSheet() {
 function initialSheet() {
   const { el, close } = sheet(`<h2>Quanto vocês têm hoje? 💰${closeBtn}</h2>
     <p class="page-s" style="margin-top:-6px">Não precisa lançar o passado. Diga quanto tem em cada conta agora e o Tindin começa daí. Cartão com fatura em aberto? Coloque com sinal de menos.</p>
-    ${S.accounts.map(a => `<div class="init-row"><span class="ti tn-conta">${esc(a.emoji)}</span><b>${esc(a.name)}</b>
+    ${S.accounts.map(a => `<div class="init-row"><span class="ti tn-conta">${emo(a.emoji)}</span><b>${esc(a.name)}</b>
       <div class="init-v"><span>R$</span><input inputmode="decimal" data-a="${a.id}" value="${+a.initial ? String(a.initial).replace('.', ',') : ''}" placeholder="0,00"></div></div>`).join('')}
     <p class="hint" style="text-align:left">Faltou alguma conta? Crie em <b>Eu → Contas</b>.</p>
     <button class="btn" id="iniGo" style="margin-top:8px">Pronto, começar!</button>`);

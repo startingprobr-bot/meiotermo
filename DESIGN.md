@@ -29,6 +29,13 @@ dá para bater o olho e ver de onde saiu o dinheiro.
 
 Não pinte o ícone por entrada/saída nem por cor aleatória: a cor vem **só** da caixinha.
 
+### Desenho dos ícones: Iconsax
+- Pacote **Iconsax** (https://iconsax.io, licença MIT), estilo **Linear** com cantos arredondados, traço 1,5.
+- O traço usa a cor escura da caixinha; o fundo do quadradinho, a cor clara.
+- No menu de baixo, a aba ativa usa a versão **Bulk** (duas tonalidades) do mesmo ícone.
+- No banco, um ícone é guardado como `i:NomeDoIcone` (ex.: `i:ShoppingCart`). Emoji continua aceito para quem preferir.
+- A lista de ícones do app fica em `public/js/icons.js` (gerada a partir do pacote `iconsax-react`).
+
 ## Forma e tipo
 - Fonte: **Nunito** (700 a 900). Números em `.num`.
 - Cantos: cartões 22px, ícones 14–16px, botões 18px. Nada quadrado.
