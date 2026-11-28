@@ -1,0 +1,93 @@
+// IA mediadora (GPT). A chave fica só no servidor. Sem chave, o app usa dicas prontas para não travar.
+const KEY = () => process.env.OPENAI_API_KEY;
+const MODEL = () => process.env.OPENAI_MODEL || 'gpt-4o-mini';
+
+async function chat(messages, maxTokens = 600) {
+  const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
+    body: JSON.stringify({ model: MODEL(), messages, response_format: { type: 'json_object' }, max_completion_tokens: maxTokens }),
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!r.ok) throw new Error(`OpenAI ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  return JSON.parse(j.choices[0].message.content);
+}
+
+const STYLE = {
+  poupador: 'tende a guardar e se preocupa quando o dinheiro diminui. Precisa ouvir que gastar o que foi combinado na caixinha Viver é o plano dando certo, não um fracasso. Mostre o que já está seguro e o progresso de guardar.',
+  equilibrado: 'busca equilíbrio entre guardar e aproveitar a vida.',
+  vivedor: 'valoriza viver bem, praticidade e não quer uma vida de escassez. Nunca a faça se sentir julgada. Reconheça o valor da praticidade e mostre trocas que mantêm o prazer e sobram mais para curtir na caixinha Viver.',
+};
+
+const RULES = `Você é a voz do app "Meio-Termo", que ajuda um casal a cuidar do dinheiro junto, sem brigas.
+Você é um meio de campo NEUTRO e carinhoso. Regras que nunca quebra:
+- Nunca toma partido, nunca culpa, nunca compara a pessoa com o parceiro(a), nunca cita o que o outro gastou de forma negativa.
+- Nunca usa as palavras "preguiça", "supérfluo", "desperdício", "errado", "pobre", "escassez". Diga "itens de conveniência", "dá para render mais", "troca esperta".
+- Fala em português do Brasil, simples, caloroso, curto (no máximo 3 frases, até 300 caracteres no "text").
+- Celebra conquistas pequenas. Lembra que dinheiro serve para viver bem hoje E ficar tranquilo amanhã.
+- Às vezes (não sempre) traz uma dica de bem-estar ligada ao impulso de gastar: caminhar, dormir bem, beber água, oração/meditação, comer antes de ir ao mercado, sol pela manhã. Saúde é só bem-estar geral: nunca receite remédio nem dose; vitamina só como "vale conversar com um médico".
+- Use os números do contexto quando ajudar (ex.: "ainda tem R$ 180 para curtir este mês").`;
+
+const KINDS = ['consumo', 'bem-estar', 'inspiração', 'alerta', 'parabéns'];
+
+async function advice(ctx) {
+  if (!KEY()) return fallback(ctx);
+  const sys = `${RULES}\nA pessoa com quem você fala se chama ${ctx.person.name} e ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
+    (ctx.person.about ? `\nO que ${ctx.person.name} contou sobre si: "${ctx.person.about}"` : '') +
+    `\nResponda só JSON: {"emoji":"um emoji","title":"título curto até 40 caracteres","text":"conselho","kind":"${KINDS.join('|')}"}` +
+    (ctx.receipt ? `\nHá uma nota fiscal com itens. Aponte 1 ou 2 trocas espertas concretas (ex.: fruta inteira em vez de salada pronta, marca própria, tamanho família) com estimativa de economia, sem julgar. Inclua também "swaps":[{"item":"...","idea":"...","save":"R$ x"}] (até 3).` : '');
+  const out = await chat([{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify(ctx) }], ctx.receipt ? 900 : 400);
+  return clean(out);
+}
+
+function clean(o) {
+  const s = (v, n) => String(v || '').slice(0, n);
+  return {
+    emoji: s(o.emoji, 8) || '🌿', title: s(o.title, 60) || 'Uma ideia para você', text: s(o.text, 500),
+    kind: KINDS.includes(o.kind) ? o.kind : 'inspiração',
+    swaps: Array.isArray(o.swaps) ? o.swaps.slice(0, 3).map(x => ({ item: s(x.item, 60), idea: s(x.idea, 140), save: s(x.save, 20) })) : undefined,
+  };
+}
+
+// Lê a foto de uma nota fiscal e devolve os itens
+async function readReceipt(dataUrl) {
+  if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
+  const out = await chat([
+    { role: 'system', content: `Você lê fotos de cupons/notas fiscais brasileiras. Responda só JSON:
+{"store":"nome do estabelecimento","date":"AAAA-MM-DD ou null","total":numero,"category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
+"items":[{"name":"nome legível do produto","qty":numero,"price":preço total do item,"kind":"essencial|conveniencia|mimo"}]}
+"conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta).
+"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto. Use ponto como decimal. Se não for uma nota, devolva {"error":"não parece uma nota"}.` },
+    { role: 'user', content: [{ type: 'text', text: 'Leia esta nota.' }, { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }] },
+  ], 2500);
+  if (out.error) throw Object.assign(new Error('Não consegui ler: ' + out.error), { status: 422 });
+  const items = (out.items || []).filter(i => i && i.name).map(i => ({
+    name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: Math.round((+i.price || 0) * 100) / 100,
+    kind: ['essencial', 'conveniencia', 'mimo'].includes(i.kind) ? i.kind : 'essencial',
+  }));
+  const total = +out.total || items.reduce((a, i) => a + i.price, 0);
+  return { store: String(out.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(out.date || '') ? out.date : null,
+    total: Math.round(total * 100) / 100, category: out.category || 'Mercado', items };
+}
+
+// Dicas prontas (sem chave do GPT)
+const TIPS = [
+  { emoji: '🌿', title: 'Respira antes de comprar', text: 'Uma caminhada de 10 minutos ou um copo d’água antes de decidir ajuda a separar vontade de necessidade.', kind: 'bem-estar' },
+  { emoji: '🍌', title: 'Mercado de barriga cheia', text: 'Ir ao mercado depois de comer costuma diminuir as compras por impulso. Leve uma listinha!', kind: 'consumo' },
+  { emoji: '✨', title: 'Curtir faz parte do plano', text: 'A caixinha Viver existe para ser usada. Aproveitar o combinado é sinal de que o plano está funcionando.', kind: 'inspiração' },
+  { emoji: '🐷', title: 'Cada real conta', text: 'Pequenos valores guardados com frequência viram tranquilidade lá na frente. Vocês estão no caminho.', kind: 'parabéns' },
+  { emoji: '☀️', title: 'Sol e sono em dia', text: 'Dormir bem e pegar um solzinho de manhã deixam a cabeça mais leve, e a vontade de gastar mais calma.', kind: 'bem-estar' },
+];
+// escolhe a dica pelo tipo de lançamento, para fazer sentido mesmo sem IA
+function fallback(ctx) {
+  const tx = ctx.tx || {}, v = ctx.boxes?.viver;
+  if (tx.type === 'entrada') return { emoji: '🌱', title: 'Entrou, que bom!', text: 'Antes de gastar, que tal separar já a parte do Guardar? Assim o resto fica livre para viver tranquilo.', kind: 'parabéns' };
+  if (tx.box === 'guardar') return { ...TIPS[3] };
+  if (tx.box === 'viver') return { ...TIPS[2], text: TIPS[2].text + (v ? ` Ainda há ${brl(Math.max(0, v.left))} na caixinha Viver este mês.` : '') };
+  const pool = [TIPS[0], TIPS[1], TIPS[4]];
+  return { ...pool[(tx.id || 0) % pool.length] };
+}
+const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+module.exports = { advice, readReceipt, enabled: () => !!KEY() };

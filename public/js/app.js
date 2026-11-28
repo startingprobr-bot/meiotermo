@@ -1,0 +1,698 @@
+// Meio-Termo · app (celular e computador)
+const S = { tab: 'home', ym: null, data: null };
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = (n) => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(+n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MONTHS_L = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const pad = (n) => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const shiftDay = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dayLabel = (s) => {
+  if (s === todayStr()) return 'Hoje';
+  if (s === shiftDay(todayStr(), -1)) return 'Ontem';
+  if (s === shiftDay(todayStr(), 1)) return 'Amanhã';
+  const d = new Date(s + 'T12:00');
+  const w = WEEK[d.getDay()];
+  return `${w[0].toUpperCase() + w.slice(1)}, ${d.getDate()} de ${MONTHS[d.getMonth()]}`;
+};
+const brl0 = (n) => 'R$ ' + Math.round(+n || 0).toLocaleString('pt-BR');
+const shortDate = (s) => { const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
+
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
+  tips: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  cam: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  left: '<path d="M15 6l-6 6 6 6"/>', right: '<path d="M9 6l6 6-6 6"/>',
+  in: '<path d="M12 4v13"/><path d="M6 11l6 6 6-6"/><path d="M5 20h14"/>',
+  out: '<path d="M12 20V7"/><path d="M6 13l6-6 6 6"/><path d="M5 4h14"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M19 6a8 8 0 0 1 0 12"/>',
+  mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-4M8.2 13l7.6 4"/>',
+  spark: '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
+};
+const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && !url.startsWith('/api/auth')) { renderAuth(); throw new Error('login'); }
+  if (!r.ok) throw new Error(j.error || 'Não deu certo. Tente de novo.');
+  return j;
+}
+
+// ---------- Efeitos ----------
+function toast(html, opts = {}) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (opts.err ? ' err' : '');
+  t.innerHTML = html;
+  $('#toasts').append(t);
+  const bye = () => { t.classList.add('bye'); setTimeout(() => t.remove(), 300); };
+  t.onclick = () => { bye(); opts.onClick?.(); };
+  setTimeout(bye, opts.ms || 3800);
+}
+const oops = (e) => { if (e.message !== 'login') toast(`😅 ${esc(e.message)}`, { err: true }); };
+function coins(fromEl, kind) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = fromEl?.getBoundingClientRect() || { left: innerWidth / 2, top: innerHeight - 100, width: 0 };
+  const set = kind === 'in' ? ['🪙', '💰', '🪙', '✨', '🪙', '💚'] : kind === 'guardar' ? ['🐷', '🪙', '✨', '🪙', '💚'] : ['🪙', '💸', '🪙', '🪙'];
+  set.forEach((e, i) => {
+    const c = document.createElement('div');
+    c.className = 'coin-fx' + (kind === 'out' ? ' down' : '');
+    c.textContent = e;
+    c.style.left = r.left + r.width / 2 - 13 + (Math.random() * 60 - 30) + 'px';
+    c.style.top = r.top + 'px';
+    c.style.setProperty('--dx', (Math.random() * 160 - 80) + 'px');
+    c.style.setProperty('--rot', (Math.random() * 360 - 180) + 'deg');
+    c.style.animationDelay = i * 60 + 'ms';
+    document.body.append(c);
+    setTimeout(() => c.remove(), 1400 + i * 60);
+  });
+}
+function countUp(el, to) {
+  const from = +el.dataset.v || 0; el.dataset.v = to;
+  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = brl(to); return; }
+  const t0 = performance.now(), dur = 700;
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = brl(from + (to - from) * e);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const vibrate = (p) => navigator.vibrate?.(p);
+
+// ---------- Folhas ----------
+function sheet(html, { onClose } = {}) {
+  const bg = document.createElement('div');
+  bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
+  $('#sheets').append(bg);
+  document.body.style.overflow = 'hidden';
+  const close = () => {
+    if (bg.classList.contains('closing')) return;
+    bg.classList.add('closing');
+    setTimeout(() => { bg.remove(); if (!$('#sheets').children.length) document.body.style.overflow = ''; onClose?.(); }, 220);
+  };
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('[data-close]')) close(); });
+  // arrastar para baixo fecha
+  const sh = $('.sheet', bg); let y0 = null;
+  sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+  sh.addEventListener('touchmove', (e) => { if (y0 !== null && e.touches[0].clientY - y0 > 0) sh.style.transform = `translateY(${(e.touches[0].clientY - y0) * .6}px)`; }, { passive: true });
+  sh.addEventListener('touchend', (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 110) close(); else sh.style.transform = ''; y0 = null; });
+  return { el: sh, close };
+}
+const closeBtn = `<button class="icon-btn" data-close aria-label="Fechar">${ic('x')}</button>`;
+
+// ---------- Entrada ----------
+const EMOJIS = ['🙂', '😎', '🌸', '🦊', '🐻', '🦋', '🌻', '🍀', '⭐', '🐱', '🌙', '💜'];
+const STYLE_OPTS = [
+  ['poupador', '🐷', 'Gosto de guardar', 'Fico tranquilo(a) quando sobra dinheiro'],
+  ['equilibrado', '⚖️', 'Busco equilíbrio', 'Um pouco de cada'],
+  ['vivedor', '🌸', 'Gosto de aproveitar', 'A vida é para ser vivida hoje'],
+];
+function renderAuth(mode = 'login') {
+  const f = { style: 'equilibrado', emoji: '🙂' };
+  const code = new URLSearchParams(location.search).get('convite');
+  if (code && mode === 'login') mode = 'join';
+  $('#app').innerHTML = `<div class="auth"><div class="auth-card">
+    <div class="logo"><img src="/icons/icon.svg" alt=""><h1>Meio-Termo</h1><p>Dinheiro a dois, no ponto certo.</p></div>
+    <div class="tabs">${[['login', 'Entrar'], ['register', 'Criar família'], ['join', 'Tenho código']].map(([k, t]) => `<button data-mode="${k}" class="${k === mode ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <form id="af" autocomplete="on">
+      ${mode === 'join' ? `<div class="field"><label>Código da família</label><input name="code" value="${esc(code || '')}" placeholder="Ex.: 3FA9C1" maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;font-weight:900;text-align:center"></div>` : ''}
+      ${mode !== 'login' ? `<div class="field"><label>Seu nome</label><input name="name" placeholder="Como quer ser chamado(a)?" maxlength="40" autocomplete="given-name"></div>
+        <div class="field"><label>Seu emoji</label><div class="emojis">${EMOJIS.map(e => `<button type="button" data-emoji="${e}" class="${e === f.emoji ? 'on' : ''}">${e}</button>`).join('')}</div></div>
+        <div class="field"><label>Seu jeito com dinheiro</label><div class="styles">${STYLE_OPTS.map(([k, e, t, s]) => `<button type="button" class="style-opt ${k === f.style ? 'on' : ''}" data-style="${k}"><span>${e}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></div>` : ''}
+      <div class="field"><label>E-mail</label><input name="email" type="email" autocomplete="email" placeholder="voce@email.com"></div>
+      <div class="field"><label>Senha</label><input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" placeholder="${mode === 'login' ? 'Sua senha' : 'Pelo menos 6 caracteres'}"></div>
+      <button class="btn" type="submit">${mode === 'login' ? 'Entrar' : mode === 'register' ? 'Criar nossa família ✨' : 'Entrar na família 💜'}</button>
+      <p class="err-msg" id="aerr"></p>
+    </form></div></div>`;
+  $$('.tabs button').forEach(b => b.onclick = () => { Sound.play('tap'); renderAuth(b.dataset.mode); });
+  $$('[data-emoji]').forEach(b => b.onclick = () => { f.emoji = b.dataset.emoji; $$('[data-emoji]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
+  $$('[data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('[data-style]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
+  $('#af').onsubmit = async (e) => {
+    e.preventDefault(); Sound.unlock();
+    const body = { ...Object.fromEntries(new FormData(e.target)), ...f };
+    const btn = $('button[type=submit]', e.target); btn.disabled = true;
+    try {
+      await api('/api/auth/' + mode, { body });
+      history.replaceState(null, '', '/');
+      Sound.play('in'); boot();
+    } catch (err) { $('#aerr').textContent = err.message; btn.disabled = false; }
+  };
+}
+
+// ---------- App ----------
+async function boot() {
+  try { Object.assign(S, await api('/api/me')); } catch (e) { if (e.message === 'login') return; return renderAuth(); }
+  S.ym = S.ym || todayStr().slice(0, 7);
+  renderShell();
+  go(S.tab);
+  pollNotices(); setInterval(pollNotices, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollNotices(); if (S.tab === 'home') loadMonth(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  route();
+}
+function route() {
+  const m = location.hash.match(/^#tx\/(\d+)/);
+  if (m) { history.replaceState(null, '', '/'); openTx(+m[1]); }
+}
+addEventListener('hashchange', route);
+
+function renderShell() {
+  $('#app').innerHTML = `<main class="wrap" id="main"></main>
+  <nav class="nav">
+    <button data-tab="home" aria-label="Início">${ic('home')}</button>
+    <button data-tab="tips" aria-label="Conselhos">${ic('tips')}<i class="badge hide" id="tipBadge"></i></button>
+    <button class="plus" id="plus" aria-label="Novo lançamento">${ic('plus')}</button>
+    <button class="cam" id="cam" aria-label="Ler nota fiscal">${ic('cam')}</button>
+    <button data-tab="me" aria-label="Eu">${ic('user')}</button>
+  </nav>
+  <input type="file" accept="image/*" id="camInput" hidden>`;
+  $$('.nav [data-tab]').forEach(b => b.onclick = () => { Sound.play('tap'); go(b.dataset.tab); });
+  $('#plus').onclick = () => { Sound.play('pop'); txForm(); };
+  $('#cam').onclick = () => { Sound.play('tap'); $('#camInput').click(); };
+  $('#camInput').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); };
+}
+function go(tab) {
+  S.tab = tab;
+  $$('.nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  scrollTo({ top: 0 });
+  if (tab === 'home') renderHome(); else if (tab === 'tips') renderTips(); else renderMe();
+}
+const memberOf = (id) => S.members.find(m => m.id === id) || { emoji: '🙂', color: '#ddd', name: '' };
+const partner = () => S.members.find(m => m.id !== S.me.id);
+
+// ---------- Início ----------
+function renderHome() {
+  const [y, m] = S.ym.split('-').map(Number), nowYm = todayStr().slice(0, 7);
+  const greet = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
+  $('#main').innerHTML = `
+  <header class="top">
+    <div class="couple">${S.members.map(p => `<div class="avatar" style="background:${p.color}" title="${esc(p.name)}">${esc(p.emoji)}</div>`).join('')}</div>
+    <div class="hello grow"><b>${greet}, ${esc(S.me.name)}</b><span>${esc(S.family.name)}</span></div>
+    <button class="icon-btn" id="snd" aria-label="Som">${ic(Sound.on() ? 'sound' : 'mute')}</button>
+    <button class="icon-btn" id="srch" aria-label="Buscar">${ic('search')}</button>
+  </header>
+  <div class="months" id="months">
+    <div class="year"><button data-y="-1" aria-label="Ano anterior">${ic('left')}</button>${y}<button data-y="1" aria-label="Próximo ano">${ic('right')}</button></div>
+    ${MONTHS.map((n, i) => { const k = `${y}-${pad(i + 1)}`; return `<button class="mchip ${k === S.ym ? 'on' : ''} ${k === nowYm ? 'now' : ''}" data-ym="${k}">${n}</button>`; }).join('')}
+  </div>
+  <div class="grid">
+    <section class="side">
+      <button class="install hide" id="inst"><span class="ie">📲</span><span class="grow"><b>Instale no seu celular</b><small>Vira um ícone na tela, abre como app</small></span><span class="ix" id="instX" aria-label="Agora não">${ic('x')}</span></button>
+      <div class="hero">
+        <div class="lbl">Saldo atual</div>
+        <div class="big num" id="saldo">R$ 0,00</div>
+        <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood">✨</span></div>
+      </div>
+      <div class="flow">
+        <div class="card in"><div class="dot">${ic('in')}</div><div><small>Entrou</small><b class="num" id="entrou">R$ 0,00</b></div></div>
+        <div class="card out"><div class="dot">${ic('out')}</div><div><small>Saiu</small><b class="num" id="saiu">R$ 0,00</b></div></div>
+      </div>
+      <button class="pending hide" id="pend">${ic('clock')}<span class="grow" id="pendT"></span>${ic('right')}</button>
+      <div class="section-t"><h3>Nosso acordo do mês</h3><button id="editBoxes">ajustar</button></div>
+      <div class="boxes" id="boxes"></div>
+    </section>
+    <section>
+      <div class="section-t"><h3>Lançamentos</h3><span id="count" style="color:var(--muted);font-weight:800;font-size:13px"></span></div>
+      <div id="feed"><div class="card list"><div class="empty"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
+    </section>
+  </div>`;
+  $$('#months .mchip').forEach(b => b.onclick = () => { S.ym = b.dataset.ym; Sound.play('tap'); vibrate(8); renderHome(); });
+  $$('#months [data-y]').forEach(b => b.onclick = () => { S.ym = `${y + +b.dataset.y}-${pad(m)}`; Sound.play('tap'); renderHome(); });
+  $('#months .mchip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
+  $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
+  $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
+  $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
+  $('#inst').classList.toggle('hide', installed() || localStorage.getItem('mt-install') === 'later');
+  $('#inst').onclick = (e) => { if (e.target.closest('#instX')) { localStorage.setItem('mt-install', 'later'); $('#inst').remove(); return; } installApp(); };
+  loadMonth();
+}
+
+async function loadMonth() {
+  if (S.tab !== 'home' || !$('#feed')) return;
+  const ym = S.ym;
+  let d; try { d = await api('/api/month?ym=' + ym); } catch (e) { return oops(e); }
+  if (ym !== S.ym || !$('#feed')) return;
+  S.data = d;
+  const s = d.summary;
+  countUp($('#saldo'), s.saldo); $('#saldo').classList.toggle('neg', s.saldo < 0);
+  countUp($('#prev'), s.previsto); countUp($('#entrou'), s.entrou); countUp($('#saiu'), s.saiu);
+  $('#mood').textContent = s.previsto >= s.saldo && s.previsto > 0 ? '🌱 no azul' : s.previsto < 0 ? '🫶 bora ajustar' : '✨ seguindo';
+  $('#pend').classList.toggle('hide', !s.pendentes);
+  $('#pendT').textContent = s.pendentes === 1 ? '1 conta esperando ser paga' : `${s.pendentes} contas esperando ser pagas`;
+  renderBoxes(d.boxes, s.entrou);
+  renderFeed(d.txs);
+}
+
+const BOXES = {
+  essencial: { e: '🏠', n: 'Essencial', msg: (b) => b.left >= 0 ? `Cabem mais ${brl(b.left)} nas contas da vida` : `Passou ${brl(-b.left)} do combinado. Tudo bem, dá para ajustar.` },
+  guardar: { e: '🐷', n: 'Guardar', msg: (b) => b.used >= b.goal ? `Meta batida! Vocês guardaram ${brl(b.used)} 🎉` : b.used > 0 ? `Já guardaram ${brl(b.used)}. Faltam ${brl(b.goal - b.used)}` : `Meta: guardar ${brl(b.goal)} este mês` },
+  viver: { e: '✨', n: 'Viver', msg: (b) => b.left > 0 ? `Ainda tem ${brl(b.left)} para curtir sem culpa` : b.left === 0 ? 'Curtiram tudo o que foi combinado 💛' : `Passou ${brl(-b.left)}. Que tal compensar no mês que vem?` },
+};
+function renderBoxes(boxes, income) {
+  if (!income) { $('#boxes').innerHTML = `<div class="card boxes-empty">Lance as <b>entradas</b> do mês (salário, extras) e o Meio-Termo divide em <b>Essencial</b>, <b>Guardar</b> e <b>Viver</b> ✨</div>`; return; }
+  $('#boxes').innerHTML = Object.entries(BOXES).map(([k, B]) => {
+    const b = boxes[k], p = b.goal ? Math.min(100, b.used / b.goal * 100) : 0, over = k !== 'guardar' && b.left < 0;
+    return `<div class="card box ${k} ${over ? 'over' : ''}"><div class="emo">${B.e}</div>
+      <div class="t"><b>${B.n} <small style="color:var(--muted);font-weight:700">${b.pct}%</small></b><span class="num">${brl0(b.used)} / ${brl0(b.goal)}</span></div>
+      <div class="bar"><i data-w="${p}"></i></div><div class="msg">${B.msg(b)}</div></div>`;
+  }).join('');
+  requestAnimationFrame(() => requestAnimationFrame(() => $$('#boxes .bar i').forEach(i => i.style.width = i.dataset.w + '%')));
+}
+
+function txRow(t, i = 0) {
+  const who = memberOf(t.member_id);
+  return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
+    <div class="emo">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
+    <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
+      ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? '<span class="tag nota">🧾 nota</span>' : ''}</small></div>
+    <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
+}
+function bindRows(root) { $$('.tx', root).forEach(b => b.onclick = () => { Sound.play('tap'); openTx(+b.dataset.id); }); }
+function renderFeed(txs) {
+  $('#count').textContent = txs.length ? `${txs.length} ${txs.length === 1 ? 'item' : 'itens'}` : '';
+  if (!txs.length) {
+    $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-emo">🌱</span><b>Nada lançado em ${MONTHS_L[+S.ym.slice(5) - 1]} ainda</b><p style="margin:6px 0 16px">Toque no <b>+</b> para lançar ou na <b>câmera</b> para ler uma nota.</p></div></div>`;
+    return;
+  }
+  const days = {};
+  txs.forEach(t => (days[t.date] ||= []).push(t));
+  let i = 0;
+  $('#feed').innerHTML = `<div class="card list">${Object.entries(days).map(([d, list]) => {
+    const net = list.reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0);
+    return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${list.map(t => txRow(t, i++)).join('')}`;
+  }).join('')}</div>`;
+  bindRows($('#feed'));
+}
+
+// ---------- Lançar / editar ----------
+function txForm(t = null, preset = {}) {
+  const f = {
+    type: t?.type || preset.type || 'out', cents: Math.round((t?.amount || preset.amount || 0) * 100),
+    date: t?.date || preset.date || todayStr(), category_id: t?.category_id || preset.category_id || null,
+    account_id: t?.account_id || S.accounts[0]?.id || null, paid: t ? !!t.paid : true,
+    description: t?.description || preset.description || '', repeat: 'once', n: 12,
+  };
+  const receipt = preset.receipt || null;
+  const { el, close } = sheet(`<h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota 🧾' : 'Novo lançamento'}${closeBtn}</h2>
+    <div class="seg ${f.type}" id="seg"><button data-t="out">💸 Saiu</button><button data-t="in">💰 Entrou</button></div>
+    <div class="amount ${f.type}" id="amt"><small>Valor</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
+    <div class="field"><label>Categoria</label><div class="cats" id="cats"></div></div>
+    <div class="field"><label>O que foi?</label><input id="desc" maxlength="120" placeholder="Ex.: Feira do sábado" value="${esc(f.description)}"></div>
+    <div class="field"><label>Quando</label><div class="chips" id="dates"></div></div>
+    <div class="field"><label>Conta</label><div class="chips" id="accs"></div></div>
+    ${t ? '' : `<div class="field"><label>Repetição</label><div class="chips" id="rep">
+      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">🔁 Todo mês</button><button class="chip" data-r="install">🧩 Parcelado</button></div>
+      <div id="repN" class="hide" style="margin-top:10px;display:flex;align-items:center;gap:10px"><input id="n" type="number" min="2" max="60" value="12" style="width:90px;text-align:center;font-weight:900"><span id="repT" style="color:var(--soft);font-weight:700"></span></div></div>`}
+    <div class="field"><button class="switch ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button></div>
+    ${t?.group_id ? `<div class="field"><button class="switch" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button></div>` : ''}
+    <button class="btn ${f.type}" id="save"></button>`);
+  const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); };
+  const paint = () => {
+    $('#seg', el).className = `seg ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
+    $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
+    const cats = S.categories.filter(c => c.kind === f.type);
+    if (!cats.some(c => c.id === f.category_id)) f.category_id = null;
+    $('#cats', el).innerHTML = cats.map(c => `<button class="cat ${c.id === f.category_id ? 'on' : ''}" data-c="${c.id}"><span>${esc(c.emoji)}</span>${esc(c.name)}</button>`).join('');
+    $$('#cats .cat', el).forEach(b => b.onclick = () => {
+      f.category_id = +b.dataset.c; Sound.play('tap'); vibrate(6);
+      $$('#cats .cat', el).forEach(x => x.classList.toggle('on', x === b));
+    });
+    $('#paidT', el).textContent = f.paid ? (f.type === 'in' ? 'O dinheiro já caiu' : 'Já saiu da conta') : (f.type === 'in' ? 'Ainda vai entrar' : 'Fica em "a pagar"');
+    $('#save', el).className = `btn ${f.type}`;
+    $('#save', el).innerHTML = t ? 'Salvar alterações' : f.type === 'in' ? '💰 Lançar entrada' : '💸 Lançar saída';
+  };
+  const paintDates = () => {
+    const hoje = todayStr(), ontem = shiftDay(hoje, -1), other = f.date !== hoje && f.date !== ontem;
+    $('#dates', el).innerHTML = `<button class="chip ${f.date === hoje ? 'on' : ''}" data-d="${hoje}">Hoje</button><button class="chip ${f.date === ontem ? 'on' : ''}" data-d="${ontem}">Ontem</button>
+      <label class="chip ${other ? 'on' : ''}">📅 <input type="date" id="dpick" value="${f.date}"></label>`;
+    $$('#dates [data-d]', el).forEach(b => b.onclick = () => { f.date = b.dataset.d; Sound.play('tap'); paintDates(); });
+    $('#dpick', el).onchange = (e) => { if (e.target.value) { f.date = e.target.value; paintDates(); } };
+  };
+  $('#accs', el).innerHTML = S.accounts.map(a => `<button class="chip ${a.id === f.account_id ? 'on' : ''}" data-a="${a.id}">${esc(a.emoji)} ${esc(a.name)}</button>`).join('');
+  $$('#accs .chip', el).forEach(b => b.onclick = () => { f.account_id = +b.dataset.a; Sound.play('tap'); $$('#accs .chip', el).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#seg button', el).forEach(b => b.onclick = () => { if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); paint(); });
+  val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
+  val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
+  $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
+  let scope = 'one';
+  $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
+  const repT = () => { const n = +$('#n', el).value || 2; $('#repT', el).textContent = f.repeat === 'install' ? `parcelas de ${brl(f.cents / 100 / n)}` : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`; };
+  $$('#rep .chip', el).forEach(b => b.onclick = () => {
+    f.repeat = b.dataset.r; Sound.play('tap');
+    $$('#rep .chip', el).forEach(x => x.classList.toggle('on', x === b));
+    $('#repN', el).classList.toggle('hide', f.repeat === 'once');
+    $('#n', el).value = f.repeat === 'install' ? 3 : 12; repT();
+  });
+  $('#n', el)?.addEventListener('input', repT);
+  fmt(); paint(); paintDates();
+  if (!t && !preset.amount) setTimeout(() => val.focus(), 350);
+
+  $('#save', el).onclick = async (e) => {
+    if (!f.cents) { val.focus(); toast('💭 Qual foi o valor?'); return; }
+    const btn = e.currentTarget; btn.disabled = true;
+    const body = { type: f.type, amount: f.cents / 100, date: f.date, category_id: f.category_id, account_id: f.account_id, paid: f.paid,
+      description: $('#desc', el).value, repeat: { mode: f.repeat, n: +$('#n', el)?.value }, receipt, scope };
+    try {
+      const r = await api(t ? `/api/tx/${t.id}` : '/api/tx', { method: t ? 'PUT' : 'POST', body });
+      const isPiggy = S.categories.find(c => c.id === f.category_id)?.box === 'guardar';
+      Sound.play(isPiggy ? 'piggy' : f.type); vibrate(f.type === 'in' ? [10, 40, 10] : 14);
+      coins(btn, isPiggy ? 'guardar' : f.type);
+      close();
+      if (f.date.slice(0, 7) !== S.ym && !t) { S.ym = f.date.slice(0, 7); if (S.tab === 'home') renderHome(); else go('home'); }
+      else if (S.tab === 'home') loadMonth(); else go('home');
+      if (!t) setTimeout(() => tipCard(r.id), 700);
+    } catch (err) { oops(err); btn.disabled = false; }
+  };
+}
+
+// ---------- Conselho ----------
+function adviceHtml(a) {
+  return `<div class="h"><span class="e">${esc(a.emoji)}</span><b>${esc(a.title)}</b></div><p>${esc(a.text)}</p>
+    ${a.swaps?.length ? `<div class="swaps">${a.swaps.map(s => `<div class="swap"><b>${esc(s.item)}</b><em>${esc(s.save)}</em><span>${esc(s.idea)}</span></div>`).join('')}</div>` : ''}
+    <div class="priv">${ic('lock')} Só você vê este conselho</div>`;
+}
+const thinking = `<div class="thinking"><span class="dots"><i></i><i></i><i></i></span> O Meio-Termo está pensando em você…</div>`;
+async function tipCard(txId) {
+  $('.tipcard')?.remove();
+  const c = document.createElement('div');
+  c.className = 'advice tipcard';
+  c.innerHTML = `<button class="x" aria-label="Fechar">${ic('x')}</button>${thinking}`;
+  document.body.append(c);
+  let timer;
+  const bye = () => { clearTimeout(timer); c.classList.add('bye'); setTimeout(() => c.remove(), 300); };
+  $('.x', c).onclick = (e) => { e.stopPropagation(); bye(); };
+  c.onclick = () => { bye(); openTx(txId); };
+  try {
+    const a = await api(`/api/tx/${txId}/advice`, { method: 'POST' });
+    if (!c.isConnected) return;
+    c.innerHTML = `<button class="x" aria-label="Fechar">${ic('x')}</button>${adviceHtml(a)}`;
+    $('.x', c).onclick = (e) => { e.stopPropagation(); bye(); };
+    Sound.play('advice');
+    $('#tipBadge')?.classList.remove('hide');
+    timer = setTimeout(bye, 14000);
+  } catch (e) { bye(); }
+}
+
+// ---------- Detalhe ----------
+const KIND = { essencial: 'Essencial', conveniencia: 'Conveniência', mimo: 'Mimos' };
+function receiptHtml(r) {
+  const tot = { essencial: 0, conveniencia: 0, mimo: 0 };
+  r.items.forEach(i => tot[i.kind] = (tot[i.kind] || 0) + i.price);
+  const all = Object.values(tot).reduce((a, b) => a + b, 0) || 1;
+  return `<div class="section-t" style="margin-bottom:8px"><h3>🧾 ${esc(r.store || 'Nota')}</h3><span style="color:var(--muted);font-weight:800;font-size:13px">${r.items.length} itens</span></div>
+    <div class="card receipt"><div class="mix">${Object.keys(KIND).map(k => `<i class="${k}" style="width:${tot[k] / all * 100}%"></i>`).join('')}</div>
+    <div class="legend">${Object.entries(KIND).map(([k, n]) => `<span><i class="kdot ${k}"></i>${n} ${brl(tot[k])}</span>`).join('')}</div>
+    <div style="margin-top:8px">${r.items.map(i => `<div class="it"><div class="n"><i class="kdot ${i.kind}"></i><b>${i.qty > 1 ? i.qty + '× ' : ''}${esc(i.name)}</b></div><span class="p num">${brl(i.price)}</span></div>`).join('')}</div></div>`;
+}
+async function openTx(id) {
+  let t; try { t = await api('/api/tx/' + id); } catch (e) { return oops(e); }
+  const who = memberOf(t.member_id);
+  const { el, close } = sheet(`<h2><span></span>${closeBtn}</h2>
+    <div class="det-head ${t.type}"><div class="emo">${esc(t.cat_emoji || (t.type === 'in' ? '💰' : '💸'))}</div>
+      <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div><p>${esc(t.description)}</p></div>
+    <div id="adv"></div>
+    ${t.receipt ? receiptHtml(t.receipt) : ''}
+    <div class="card kv">
+      <div><span>Quem lançou</span><b>${esc(who.emoji)} ${esc(who.name)}</b></div>
+      <div><span>Data</span><b>${dayLabel(t.date)} · ${shortDate(t.date)}</b></div>
+      <div><span>Categoria</span><b>${esc(t.cat || '—')}</b></div>
+      <div><span>Conta</span><b>${esc(t.account || '—')}</b></div>
+      ${t.group_total ? `<div><span>Repetição</span><b>${t.group_idx} de ${t.group_total}</b></div>` : ''}
+      <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
+    </div>
+    <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);
+  const adv = $('#adv', el);
+  const ask = async () => {
+    adv.innerHTML = `<div class="advice">${thinking}</div>`;
+    try { const a = await api(`/api/tx/${id}/advice`, { method: 'POST' }); adv.innerHTML = `<div class="advice">${adviceHtml(a)}</div>`; Sound.play('advice'); }
+    catch (e) { adv.innerHTML = `<button class="btn ghost sm" id="ask" style="margin-bottom:14px">${ic('spark')} Tentar o conselho de novo</button>`; $('#ask', el).onclick = ask; }
+  };
+  if (t.advice) adv.innerHTML = `<div class="advice">${adviceHtml(t.advice)}</div>`;
+  else { adv.innerHTML = `<button class="btn ghost sm" id="ask" style="margin-bottom:14px">${ic('spark')} Pedir um conselho para mim</button>`; $('#ask', el).onclick = ask; }
+  $('#tp', el).onclick = async (e) => {
+    const b = e.currentTarget;
+    try { const r = await api(`/api/tx/${id}/paid`, { method: 'PATCH' }); b.classList.toggle('on', r.paid); $('#tpT', el).textContent = r.paid ? 'Pago' : 'A pagar'; Sound.play(r.paid ? (t.type === 'in' ? 'in' : 'out') : 'tap'); refresh(); }
+    catch (err) { oops(err); }
+  };
+  $('#ed', el).onclick = () => { close(); setTimeout(() => txForm(t), 230); };
+  $('#dl', el).onclick = async () => {
+    let scope = '';
+    if (t.group_id) { const all = confirm('Apagar também as próximas repetições?\n\nOK = esta e as próximas · Cancelar = só esta'); scope = all ? '?scope=next' : ''; }
+    else if (!confirm('Apagar este lançamento?')) return;
+    try { await api(`/api/tx/${id}${scope}`, { method: 'DELETE' }); Sound.play('del'); close(); refresh(); } catch (err) { oops(err); }
+  };
+}
+const refresh = () => { if (S.tab === 'home') loadMonth(); };
+
+// ---------- Nota fiscal ----------
+function shrink(file, max = 1600) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => no(new Error('Não consegui abrir essa imagem'));
+    img.src = url;
+  });
+}
+async function scanReceipt(file) {
+  if (!S.ai) { toast('🔑 Para ler notas, coloque a chave do GPT no servidor (OPENAI_API_KEY).', { ms: 6000 }); return; }
+  let data; try { data = await shrink(file); } catch (e) { return oops(e); }
+  const { el, close } = sheet(`<h2>Lendo a nota…${closeBtn}</h2><div class="scan"><img src="${data}" alt="Nota"></div>
+    <div class="thinking" style="justify-content:center"><span class="dots"><i></i><i></i><i></i></span> Separando os itens para você</div>`);
+  try {
+    const r = await api('/api/receipt/read', { body: { image: data } });
+    if (!el.isConnected) return;
+    Sound.play('advice');
+    const cat = S.categories.find(c => c.kind === 'out' && c.name.toLowerCase() === String(r.category).toLowerCase()) || S.categories.find(c => c.name === 'Mercado');
+    el.innerHTML = `<div class="grab"></div><h2>Achei ${r.items.length} itens ✨${closeBtn}</h2>
+      <div class="det-head out"><div class="emo">${esc(cat?.emoji || '🧾')}</div><div class="val num">- ${brl(r.total)}</div><p>${esc(r.store)}${r.date ? ' · ' + shortDate(r.date) : ''}</p></div>
+      ${receiptHtml(r)}
+      <button class="btn out" id="go">🧾 Lançar ${brl(r.total)}</button>
+      <p class="hint">Vira um lançamento só. Os itens ficam guardados lá dentro, com um conselho só seu.</p>`;
+    $('#go', el).onclick = () => {
+      close();
+      setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items } }), 230);
+    };
+  } catch (e) { close(); oops(e); }
+}
+
+// ---------- Busca e pendências ----------
+function searchSheet() {
+  const { el } = sheet(`<h2>Buscar${closeBtn}</h2><div class="field"><input id="q" placeholder="Mercado, luz, presente…" autocomplete="off"></div><div id="res"></div>`);
+  let timer;
+  $('#q', el).oninput = (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = e.target.value.trim();
+      if (q.length < 2) { $('#res', el).innerHTML = ''; return; }
+      try {
+        const { txs } = await api('/api/search?q=' + encodeURIComponent(q));
+        $('#res', el).innerHTML = txs.length ? `<div class="card list">${txs.map((t, i) => txRow(t, i).replace('<small>', `<small>${shortDate(t.date)} · `)).join('')}</div>` : '<div class="empty">Nada encontrado 🔍</div>';
+        bindRows($('#res', el));
+      } catch (err) { oops(err); }
+    }, 250);
+  };
+  setTimeout(() => $('#q', el).focus(), 300);
+}
+async function pendingSheet() {
+  let txs; try { ({ txs } = await api('/api/pending')); } catch (e) { return oops(e); }
+  const { el } = sheet(`<h2>A pagar e a receber${closeBtn}</h2><p class="page-s" style="margin-top:-6px">Toque para ver e marcar como pago.</p>
+    ${txs.length ? `<div class="card list">${txs.map((t, i) => txRow(t, i).replace('<small>', `<small>${dayLabel(t.date)} · `)).join('')}</div>` : '<div class="empty"><span class="big-emo">🎉</span>Tudo em dia!</div>'}`);
+  bindRows(el);
+}
+function boxesSheet() {
+  const f = { e: S.family.pct_essencial, g: S.family.pct_guardar };
+  const { el, close } = sheet(`<h2>Nosso acordo do mês${closeBtn}</h2>
+    <p class="page-s" style="margin-top:-6px">Do que entra, quanto vai para cada caixinha? Combinem juntos 💜</p>
+    <div class="split"><i class="essencial"></i><i class="guardar"></i><i class="viver"></i></div>
+    <div class="slider-t"><span>🏠 Essencial</span><span id="pe"></span></div><input type="range" id="re" min="20" max="90" value="${f.e}">
+    <div class="slider-t"><span>🐷 Guardar</span><span id="pg"></span></div><input type="range" id="rg" min="0" max="50" value="${f.g}">
+    <div class="slider-t"><span>✨ Viver (curtir sem culpa)</span><span id="pv"></span></div>
+    <p class="hint" style="text-align:left">O Viver é o que sobra. É dinheiro para aproveitar, e usar faz parte do plano.</p>
+    <button class="btn" id="sv" style="margin-top:14px">Combinado!</button>`);
+  const paint = () => {
+    if (f.e + f.g > 100) f.g = 100 - f.e;
+    $('#rg', el).value = f.g;
+    const v = 100 - f.e - f.g;
+    $('#pe', el).textContent = f.e + '%'; $('#pg', el).textContent = f.g + '%'; $('#pv', el).textContent = v + '%';
+    const [a, b, c] = $$('.split i', el); a.style.width = f.e + '%'; b.style.width = f.g + '%'; c.style.width = v + '%';
+  };
+  $('#re', el).oninput = (e) => { f.e = +e.target.value; paint(); };
+  $('#rg', el).oninput = (e) => { f.g = +e.target.value; paint(); };
+  paint();
+  $('#sv', el).onclick = async () => {
+    const body = { pct_essencial: f.e, pct_guardar: f.g, pct_viver: 100 - f.e - f.g };
+    try { await api('/api/family', { method: 'PUT', body }); Object.assign(S.family, body); Sound.play('piggy'); close(); loadMonth(); } catch (e) { oops(e); }
+  };
+}
+
+// ---------- Conselhos ----------
+async function renderTips() {
+  $('#tipBadge')?.classList.add('hide');
+  $('#main').innerHTML = `<h1 class="page-t">Seus conselhos 💡</h1><p class="page-s">Só você vê o que está aqui. ${partner() ? `${esc(partner().name)} tem os conselhos dele(a), também só para ele(a).` : ''}</p><div class="tips" id="tl">${thinking}</div>`;
+  try {
+    const { items } = await api('/api/advice');
+    $('#tl').innerHTML = items.length ? items.map((a, i) => `<div class="advice" data-id="${a.tx_id}" style="animation-delay:${i * 40}ms">
+      <span class="from">${esc(a.cat_emoji || '')} ${esc(a.description)} · ${a.type === 'in' ? '+' : '-'}${brl(a.amount)}</span>${adviceHtml(a.body)}</div>`).join('')
+      : `<div class="card empty"><span class="big-emo">💡</span><b>Ainda sem conselhos</b><p>A cada lançamento, o Meio-Termo manda uma ideia só para você.</p></div>`;
+    $$('#tl .advice').forEach(c => c.onclick = () => { Sound.play('tap'); openTx(+c.dataset.id); });
+  } catch (e) { oops(e); }
+}
+
+// ---------- Eu ----------
+function renderMe() {
+  const p = partner();
+  const inviteUrl = `${location.origin}/?convite=${S.family.invite_code}`;
+  $('#main').innerHTML = `<h1 class="page-t">${esc(S.me.emoji)} ${esc(S.me.name)}</h1><p class="page-s">${esc(S.me.email)}</p>
+  <div class="me-grid"><div>
+    <div class="card set"><h4>Meu perfil</h4>
+      <div class="field"><label class="lbl2">Nome</label><input id="mn" value="${esc(S.me.name)}" maxlength="40"></div>
+      <div class="field"><label class="lbl2">Emoji</label><div class="emojis">${EMOJIS.map(e => `<button data-emoji="${e}" class="${e === S.me.emoji ? 'on' : ''}">${e}</button>`).join('')}</div></div>
+      <div class="field"><label class="lbl2">Meu jeito com dinheiro</label><div class="styles">${STYLE_OPTS.map(([k, e, t, s]) => `<button class="style-opt ${k === S.me.style ? 'on' : ''}" data-style="${k}"><span>${e}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></div>
+      <div class="field"><label class="lbl2">Conte um pouco de você para a IA (só ela lê)</label>
+        <textarea id="ma" rows="3" maxlength="500" placeholder="Ex.: Gosto de praticidade, trabalho muito, adoro sair no fim de semana…">${esc(S.me.about)}</textarea></div>
+      <button class="btn sm" id="saveMe" style="margin-bottom:12px">Salvar perfil</button>
+    </div>
+    <div class="card set">
+      <button class="line" id="sndT">Sons do app <span>${Sound.on() ? 'ligados 🔊' : 'desligados 🔇'}</span></button>
+      <button class="line" id="instT">Instalar no celular <span>${installed() ? 'instalado 📲' : 'toque para ver como'}</span></button>
+      <button class="line" id="pushT">Avisos no celular <span id="pushS">${pushState()}</span></button>
+      <div class="line">Inteligência artificial <span>${S.ai ? 'ligada ✨' : 'sem chave (dicas prontas)'}</span></div>
+      <button class="line" id="out" style="color:var(--peach-d)">Sair desta conta <span>${ic('right')}</span></button>
+    </div>
+  </div><div>
+    <div class="card set"><h4>Nossa família</h4>
+      ${S.members.map(m => `<div class="mgr"><span>${esc(m.emoji)} ${esc(m.name)}${m.id === S.me.id ? ' <small style="color:var(--muted)">(você)</small>' : ''}</span><span style="color:var(--muted);font-size:13px">${{ poupador: '🐷 guarda', equilibrado: '⚖️ equilíbrio', vivedor: '🌸 aproveita' }[m.style]}</span></div>`).join('')}
+      ${p ? '' : `<p style="color:var(--soft);margin:12px 0 0">Chame quem divide as contas com você. No celular dela(e), toque em <b>“Tenho um código”</b>:</p>`}
+      <div class="code">${esc(S.family.invite_code)}</div>
+      <button class="btn ghost sm" id="share" style="margin-bottom:12px">${ic('share')} Enviar convite</button>
+    </div>
+    <div class="card set"><h4>Categorias</h4><div id="catL"></div>
+      <div class="addrow"><input id="ce" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="cn" placeholder="Nova categoria de saída"><select id="cb" style="width:auto"><option value="essencial">🏠</option><option value="viver">✨</option><option value="guardar">🐷</option></select></div>
+      <button class="btn ghost sm" id="addCat" style="margin-bottom:12px">Adicionar categoria</button></div>
+    <div class="card set"><h4>Contas</h4><div id="accL"></div>
+      <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
+      <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></div>
+  </div></div>`;
+  const f = { emoji: S.me.emoji, style: S.me.style };
+  $$('#main [data-emoji]').forEach(b => b.onclick = () => { f.emoji = b.dataset.emoji; $$('#main [data-emoji]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
+  $$('#main [data-style]').forEach(b => b.onclick = () => { f.style = b.dataset.style; $$('#main [data-style]').forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); });
+  $('#saveMe').onclick = async () => {
+    try { await api('/api/me', { method: 'PUT', body: { name: $('#mn').value, about: $('#ma').value, ...f } }); Object.assign(S, await api('/api/me')); Sound.play('save'); toast('💜 Perfil salvo'); renderMe(); } catch (e) { oops(e); }
+  };
+  $('#sndT').onclick = () => { Sound.toggle(); renderMe(); };
+  $('#pushT').onclick = enablePush;
+  $('#instT').onclick = installApp;
+  $('#out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; };
+  $('#share').onclick = async () => {
+    const text = `Vem cuidar do nosso dinheiro comigo no Meio-Termo 💜 Código da família: ${S.family.invite_code}`;
+    if (navigator.share) navigator.share({ title: 'Meio-Termo', text, url: inviteUrl }).catch(() => {});
+    else { await navigator.clipboard?.writeText(`${text}\n${inviteUrl}`); toast('📋 Convite copiado'); }
+  };
+  const lists = () => {
+    $('#catL').innerHTML = S.categories.map(c => `<div class="mgr"><span>${esc(c.emoji)} ${esc(c.name)} <small style="color:var(--muted)">${c.kind === 'in' ? 'entrada' : { essencial: '🏠', viver: '✨', guardar: '🐷' }[c.box]}</small></span><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><span>${esc(a.emoji)} ${esc(a.name)}</span><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
+    $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));
+  };
+  const removeItem = async (kind, id) => {
+    if (!confirm('Remover? Os lançamentos antigos continuam guardados.')) return;
+    try { await api(`/api/${kind}/${id}`, { method: 'DELETE' }); S[kind] = S[kind].filter(x => x.id !== id); Sound.play('del'); lists(); } catch (e) { oops(e); }
+  };
+  $('#addCat').onclick = async () => {
+    try { await api('/api/categories', { body: { name: $('#cn').value, emoji: $('#ce').value || '🏷️', kind: 'out', box: $('#cb').value } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
+  };
+  $('#addAcc').onclick = async () => {
+    try { await api('/api/accounts', { body: { name: $('#an').value, emoji: $('#ae').value || '💳' } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
+  };
+  lists();
+}
+
+// ---------- Instalar no celular ----------
+// Android/Chrome: o próprio navegador oferece "Instalar". iPhone: mostra o passo a passo.
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { $('#inst')?.remove(); Sound.play('piggy'); toast('📲 Instalado! Procure o ícone Meio-Termo na tela do celular.'); });
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function installApp() {
+  Sound.play('tap');
+  if (installed()) { toast('📲 Você já está usando o app instalado.'); return; }
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice; installEvt = null;
+    if (r.outcome === 'accepted') $('#inst')?.remove();
+    return;
+  }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const steps = ios ? [
+    'Abra este site no <b>Safari</b>',
+    'Toque no botão <b>Compartilhar</b> (o quadrado com a setinha ⬆️)',
+    'Escolha <b>Adicionar à Tela de Início</b>',
+    'Toque em <b>Adicionar</b>. Pronto! 🎉',
+  ] : [
+    'Abra este site no <b>Chrome</b> do celular',
+    'Toque nos <b>três pontinhos ⋮</b> lá em cima, à direita',
+    'Escolha <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>)',
+    'Confirme. O ícone aparece na sua tela 🎉',
+  ];
+  sheet(`<h2>Instalar no celular 📲${closeBtn}</h2>
+    <p class="page-s" style="margin-top:-6px">É grátis e não precisa de loja. O Meio-Termo vira um ícone na tela, igual a um app.</p>
+    <div class="card set">${steps.map((t, i) => `<div class="line" style="justify-content:flex-start"><span class="stepn">${i + 1}</span><div style="font-weight:700">${t}</div></div>`).join('')}</div>`);
+}
+
+// ---------- Avisos ----------
+function pushState() {
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return 'não disponível aqui';
+  return Notification.permission === 'granted' ? 'ligados 🔔' : Notification.permission === 'denied' ? 'bloqueados no navegador' : 'toque para ligar';
+}
+async function enablePush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Este navegador não recebe avisos');
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Permissão de avisos negada');
+    const reg = await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(S.vapid.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - S.vapid.length % 4) % 4)), c => c.charCodeAt(0));
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await api('/api/push/subscribe', { body: sub.toJSON() });
+    Sound.play('notify'); toast('🔔 Pronto! Você vai saber na hora quando alguém lançar.');
+    if ($('#pushS')) $('#pushS').textContent = pushState();
+  } catch (e) { oops(e); }
+}
+let polling = false;
+async function pollNotices() {
+  if (polling || document.hidden || !S.me) return;
+  polling = true;
+  try {
+    const { items } = await api('/api/notices');
+    if (items.length) {
+      Sound.play('notify'); vibrate([30, 60, 30]);
+      const n = items[items.length - 1], name = n.text.replace(/^\S+\s/, '').split(' ')[0];
+      const text = items.length === 1 ? n.text.replace(/^\S+\s/, '') : `${name} fez ${items.length} lançamentos. O último: ${n.text.replace(/^\S+\s\S+\s\S+\s/, '')}`;
+      toast(`<div class="avatar sm" style="background:${n.color}">${esc(n.emoji)}</div><span>${esc(text)}</span>`, { ms: 5500, onClick: () => n.tx_id && openTx(n.tx_id) });
+      await api('/api/notices/seen', { body: { ids: items.map(n => n.id) } });
+      refresh();
+    }
+  } catch {} finally { polling = false; }
+}
+
+document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });
+boot();

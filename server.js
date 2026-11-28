@@ -1,0 +1,354 @@
+require('dotenv').config();
+const express = require('express');
+const cookieSession = require('cookie-session');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const path = require('path');
+const webpush = require('web-push');
+const { pool, ensureDatabase, migrate, seedFamily, getSetting, setSetting } = require('./db');
+const ai = require('./ai');
+
+const app = express();
+const prod = process.env.NODE_ENV === 'production';
+if (prod && !process.env.SESSION_SECRET) { console.error('SESSION_SECRET não configurado.'); process.exit(1); }
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+  if (prod) res.set('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
+app.use(express.json({ limit: '8mb' })); // foto da nota chega aqui já reduzida pelo celular
+app.use(cookieSession({ name: 'mt', keys: [process.env.SESSION_SECRET || 'dev-secret'], maxAge: 365 * 864e5, httpOnly: true, sameSite: 'lax', secure: prod }));
+
+const wrap = (fn) => (req, res) => fn(req, res).catch(e => {
+  if (e.status) return res.status(e.status).json({ error: e.message });
+  console.error(e); res.status(500).json({ error: 'Algo deu errado. Tente de novo.' });
+});
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const auth = (req, res, next) => req.session?.mid ? next() : res.status(401).json({ error: 'Entre de novo' });
+const me = async (req) => {
+  const [[m]] = await pool.query('SELECT * FROM members WHERE id=?', [req.session.mid]);
+  if (!m) throw bad('Entre de novo', 401);
+  return m;
+};
+
+// Tentativas de senha: no máximo 8 por minuto por IP
+const tries = new Map();
+const tooMany = (k) => { const t = (tries.get(k) || []).filter(x => Date.now() - x < 60000); tries.set(k, t); return t.length >= 8; };
+const failed = (k) => tries.get(k).push(Date.now());
+
+const STYLES = ['poupador', 'equilibrado', 'vivedor'];
+const COLORS = ['#B8A9F5', '#F7B9C4', '#9FD8C3', '#F9D58E', '#A9D3F5', '#F5C2A0'];
+const ymd = (d) => d.toISOString().slice(0, 10);
+const today = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10); // horário de Brasília
+const money = (v) => Math.round((+String(v).replace(',', '.') || 0) * 100) / 100;
+const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+function memberInput(b) {
+  const name = String(b.name || '').trim().slice(0, 40), email = String(b.email || '').trim().toLowerCase();
+  if (!name) throw bad('Como você se chama?');
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw bad('E-mail inválido');
+  if (String(b.password || '').length < 6) throw bad('Senha com pelo menos 6 caracteres');
+  return { name, email, hash: bcrypt.hashSync(String(b.password), 10), style: STYLES.includes(b.style) ? b.style : 'equilibrado',
+    emoji: String(b.emoji || '🙂').slice(0, 8) };
+}
+async function addMember(fid, m) {
+  const [[{ n }]] = await pool.query('SELECT COUNT(*) n FROM members WHERE family_id=?', [fid]);
+  const [r] = await pool.query('INSERT INTO members (family_id,name,email,password_hash,emoji,color,style) VALUES (?,?,?,?,?,?,?)',
+    [fid, m.name, m.email, m.hash, m.emoji, COLORS[n % COLORS.length], m.style]);
+  return r.insertId;
+}
+const emailTaken = async (email) => (await pool.query('SELECT 1 FROM members WHERE email=?', [email]))[0].length > 0;
+
+// ---- Entrar / criar família / entrar na família ----
+app.post('/api/auth/register', wrap(async (req, res) => {
+  const m = memberInput(req.body);
+  if (await emailTaken(m.email)) throw bad('Este e-mail já tem conta. Use "Entrar".', 409);
+  let code;
+  do code = crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase();
+  while ((await pool.query('SELECT 1 FROM families WHERE invite_code=?', [code]))[0].length);
+  const [f] = await pool.query('INSERT INTO families (name,invite_code) VALUES (?,?)', [String(req.body.family || `Família de ${m.name}`).slice(0, 80), code]);
+  await seedFamily(f.insertId);
+  req.session = { mid: await addMember(f.insertId, m), fid: f.insertId };
+  res.json({ ok: true });
+}));
+app.post('/api/auth/join', wrap(async (req, res) => {
+  const [[f]] = await pool.query('SELECT id FROM families WHERE invite_code=?', [String(req.body.code || '').trim().toUpperCase()]);
+  if (!f) throw bad('Código da família não encontrado');
+  const m = memberInput(req.body);
+  if (await emailTaken(m.email)) throw bad('Este e-mail já tem conta. Use "Entrar".', 409);
+  const mid = await addMember(f.id, m);
+  // "Família de Bruno" vira "Bruno & Carol" quando o segundo entra
+  const [[first]] = await pool.query('SELECT name FROM members WHERE family_id=? AND id<>? ORDER BY id LIMIT 1', [f.id, mid]);
+  if (first) await pool.query("UPDATE families SET name=? WHERE id=? AND name LIKE 'Família de %'", [`${first.name} & ${m.name}`, f.id]);
+  req.session = { mid, fid: f.id };
+  notifyOthers(f.id, mid, `${m.emoji} ${m.name} entrou na família! Agora vocês cuidam do dinheiro juntos 💜`, null).catch(console.error);
+  res.json({ ok: true });
+}));
+app.post('/api/auth/login', wrap(async (req, res) => {
+  const k = req.ip;
+  if (tooMany(k)) throw bad('Muitas tentativas. Espere 1 minuto.', 429);
+  const [[m]] = await pool.query('SELECT id,family_id,password_hash FROM members WHERE email=?', [String(req.body.email || '').trim().toLowerCase()]);
+  if (!m || !bcrypt.compareSync(String(req.body.password || ''), m.password_hash)) { failed(k); throw bad('E-mail ou senha não conferem', 401); }
+  req.session = { mid: m.id, fid: m.family_id };
+  res.json({ ok: true });
+}));
+app.post('/api/auth/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
+
+// ---- Dados da família ----
+app.get('/api/me', auth, wrap(async (req, res) => {
+  const m = await me(req), fid = m.family_id;
+  const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver FROM families WHERE id=?', [fid]);
+  const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
+  const [accounts] = await pool.query('SELECT id,name,emoji FROM accounts WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
+  const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
+  res.json({ me: { id: m.id, name: m.name, emoji: m.emoji, color: m.color, style: m.style, about: m.about || '', email: m.email },
+    family, members, accounts, categories, ai: ai.enabled(), vapid: await getSetting('vapid_public') });
+}));
+app.put('/api/me', auth, wrap(async (req, res) => {
+  const b = req.body, m = await me(req);
+  await pool.query('UPDATE members SET name=?,emoji=?,color=?,style=?,about=? WHERE id=?', [
+    String(b.name || m.name).trim().slice(0, 40) || m.name, String(b.emoji || m.emoji).slice(0, 8),
+    /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : m.color, STYLES.includes(b.style) ? b.style : m.style,
+    b.about === undefined ? m.about : String(b.about).slice(0, 500), m.id]);
+  res.json({ ok: true });
+}));
+app.put('/api/family', auth, wrap(async (req, res) => {
+  const p = ['pct_essencial', 'pct_guardar', 'pct_viver'].map(k => Math.max(0, Math.min(100, Math.round(+req.body[k] || 0))));
+  if (p[0] + p[1] + p[2] !== 100) throw bad('As três caixinhas precisam somar 100%');
+  await pool.query('UPDATE families SET pct_essencial=?,pct_guardar=?,pct_viver=? WHERE id=?', [...p, req.session.fid]);
+  res.json({ ok: true });
+}));
+app.post('/api/categories', auth, wrap(async (req, res) => {
+  const { name, emoji, kind, box } = req.body;
+  if (!String(name || '').trim()) throw bad('Dê um nome');
+  const [r] = await pool.query('INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,?,?,?,?,99)', [req.session.fid,
+    String(name).trim().slice(0, 40), String(emoji || '🏷️').slice(0, 8), kind === 'in' ? 'in' : 'out',
+    kind === 'in' ? null : (['essencial', 'guardar', 'viver'].includes(box) ? box : 'essencial')]);
+  res.json({ id: r.insertId });
+}));
+app.post('/api/accounts', auth, wrap(async (req, res) => {
+  if (!String(req.body.name || '').trim()) throw bad('Dê um nome');
+  const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,sort) VALUES (?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 8)]);
+  res.json({ id: r.insertId });
+}));
+app.delete('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
+  await pool.query(`UPDATE ${req.params.kind} SET active=0 WHERE id=? AND family_id=?`, [req.params.id, req.session.fid]);
+  res.json({ ok: true });
+}));
+
+// ---- Mês: resumo, caixinhas e lançamentos ----
+const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.category_id,t.account_id,t.member_id,t.receipt_id,
+  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account
+  FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id`;
+
+async function monthData(fid, ym) {
+  const first = `${ym}-01`, last = ymd(new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)));
+  const [[s]] = await pool.query(`SELECT
+    COALESCE(SUM(CASE WHEN paid=1 THEN IF(type='in',amount,-amount) END),0) saldo,
+    COALESCE(SUM(CASE WHEN date<=? THEN IF(type='in',amount,-amount) END),0) previsto,
+    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='in' THEN amount END),0) entrou,
+    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='out' THEN amount END),0) saiu,
+    COALESCE(SUM(CASE WHEN paid=0 AND date<=? THEN 1 END),0) pendentes
+    FROM txs WHERE family_id=?`, [last, first, last, first, last, today(), fid]);
+  const [[f]] = await pool.query('SELECT pct_essencial,pct_guardar,pct_viver FROM families WHERE id=?', [fid]);
+  const [used] = await pool.query(`SELECT c.box, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
+    WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ? GROUP BY c.box`, [fid, first, last]);
+  const u = Object.fromEntries(used.map(r => [r.box, +r.v]));
+  const boxes = {};
+  for (const b of ['essencial', 'guardar', 'viver']) {
+    const goal = Math.round(s.entrou * f['pct_' + b]) / 100;
+    boxes[b] = { pct: f['pct_' + b], goal, used: u[b] || 0, left: Math.round((goal - (u[b] || 0)) * 100) / 100 };
+  }
+  return { first, last, summary: s, boxes };
+}
+
+app.get('/api/month', auth, wrap(async (req, res) => {
+  const ym = /^\d{4}-\d{2}$/.test(req.query.ym || '') ? req.query.ym : today().slice(0, 7);
+  const d = await monthData(req.session.fid, ym);
+  const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND t.date BETWEEN ? AND ? ORDER BY t.date DESC, t.id DESC`, [req.session.fid, d.first, d.last]);
+  res.json({ ym, summary: d.summary, boxes: d.boxes, txs });
+}));
+app.get('/api/pending', auth, wrap(async (req, res) => {
+  const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND t.paid=0 ORDER BY t.date LIMIT 100`, [req.session.fid]);
+  res.json({ txs });
+}));
+app.get('/api/search', auth, wrap(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json({ txs: [] });
+  const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND (t.description LIKE ? OR c.name LIKE ?) ORDER BY t.date DESC LIMIT 60`,
+    [req.session.fid, `%${q}%`, `%${q}%`]);
+  res.json({ txs });
+}));
+
+// ---- Lançamentos ----
+async function txInput(fid, b) {
+  const amount = money(b.amount);
+  if (amount <= 0) throw bad('Qual o valor?');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) throw bad('Data inválida');
+  const type = b.type === 'in' ? 'in' : 'out';
+  const [[cat]] = await pool.query('SELECT id,name FROM categories WHERE id=? AND family_id=?', [b.category_id || 0, fid]);
+  const [[acc]] = await pool.query('SELECT id FROM accounts WHERE id=? AND family_id=?', [b.account_id || 0, fid]);
+  const description = String(b.description || '').trim().slice(0, 120) || cat?.name || (type === 'in' ? 'Entrada' : 'Saída');
+  return { type, amount, date: b.date, description, category_id: cat?.id || null, account_id: acc?.id || null, paid: b.paid ? 1 : 0 };
+}
+function addMonths(date, n) {
+  const [y, m, d] = date.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  return ymd(new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))));
+}
+
+app.post('/api/tx', auth, wrap(async (req, res) => {
+  const m = await me(req), fid = m.family_id, t = await txInput(fid, req.body);
+  const rep = req.body.repeat || {};
+  const n = rep.mode === 'monthly' ? Math.min(60, Math.max(2, +rep.n || 12)) : rep.mode === 'install' ? Math.min(60, Math.max(2, +rep.n || 2)) : 1;
+  const group = n > 1 ? crypto.randomBytes(6).toString('hex') : null;
+  let receiptId = null;
+  if (req.body.receipt?.items?.length) {
+    const r = req.body.receipt;
+    const [x] = await pool.query('INSERT INTO receipts (family_id,store,total,items) VALUES (?,?,?,?)',
+      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200))]);
+    receiptId = x.insertId;
+  }
+  // parcelado divide o valor; mensal repete o mesmo valor
+  const each = rep.mode === 'install' ? Math.round(t.amount / n * 100) / 100 : t.amount;
+  let firstId;
+  for (let i = 0; i < n; i++) {
+    const amount = rep.mode === 'install' && i === n - 1 ? Math.round((t.amount - each * (n - 1)) * 100) / 100 : each;
+    const [r] = await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,group_total,receipt_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [fid, m.id, t.type, addMonths(t.date, i), amount, t.description, t.category_id, t.account_id,
+      i === 0 ? t.paid : 0, group, group ? i + 1 : null, group ? n : null, i === 0 ? receiptId : null]);
+    if (i === 0) firstId = r.insertId;
+  }
+  const [[cat]] = await pool.query('SELECT emoji FROM categories WHERE id=?', [t.category_id || 0]);
+  notifyOthers(fid, m.id, `${m.emoji} ${m.name} lançou ${t.type === 'in' ? 'uma entrada' : ''} ${cat?.emoji || ''} ${t.description} · ${brl(t.amount)}`.replace(/\s+/g, ' '), firstId)
+    .catch(console.error);
+  res.json({ id: firstId });
+}));
+
+async function ownTx(req) {
+  const [[t]] = await pool.query(`${TX_SELECT} WHERE t.id=? AND t.family_id=?`, [req.params.id, req.session.fid]);
+  if (!t) throw bad('Lançamento não encontrado', 404);
+  return t;
+}
+app.get('/api/tx/:id', auth, wrap(async (req, res) => {
+  const t = await ownTx(req);
+  if (t.receipt_id) {
+    const [[r]] = await pool.query('SELECT store,total,items FROM receipts WHERE id=?', [t.receipt_id]);
+    if (r) t.receipt = { store: r.store, total: r.total, items: JSON.parse(r.items) };
+  }
+  const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, req.session.mid]);
+  t.advice = a ? JSON.parse(a.body) : null;
+  res.json(t);
+}));
+app.put('/api/tx/:id', auth, wrap(async (req, res) => {
+  const old = await ownTx(req), t = await txInput(req.session.fid, req.body);
+  const sql = 'UPDATE txs SET type=?,amount=?,description=?,category_id=?,account_id=? WHERE ';
+  const vals = [t.type, t.amount, t.description, t.category_id, t.account_id];
+  if (req.body.scope === 'next' && old.group_id) await pool.query(sql + 'group_id=? AND group_idx>?', [...vals, old.group_id, old.group_idx]);
+  await pool.query('UPDATE txs SET type=?,amount=?,description=?,category_id=?,account_id=?,date=?,paid=? WHERE id=?', [...vals, t.date, t.paid, old.id]);
+  await pool.query('DELETE FROM advice WHERE tx_id=?', [old.id]); // mudou: conselho novo
+  res.json({ ok: true });
+}));
+app.patch('/api/tx/:id/paid', auth, wrap(async (req, res) => {
+  const t = await ownTx(req);
+  await pool.query('UPDATE txs SET paid=? WHERE id=?', [t.paid ? 0 : 1, t.id]);
+  res.json({ paid: !t.paid });
+}));
+app.delete('/api/tx/:id', auth, wrap(async (req, res) => {
+  const t = await ownTx(req);
+  const ids = req.query.scope === 'next' && t.group_id
+    ? (await pool.query('SELECT id FROM txs WHERE group_id=? AND group_idx>=?', [t.group_id, t.group_idx]))[0].map(r => r.id) : [t.id];
+  await pool.query('DELETE FROM txs WHERE id IN (?)', [ids]);
+  await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [ids]);
+  if (t.receipt_id) await pool.query('DELETE FROM receipts WHERE id=?', [t.receipt_id]);
+  res.json({ ok: true, removed: ids.length });
+}));
+
+// ---- Conselho (privado: só de quem pede) ----
+app.post('/api/tx/:id/advice', auth, wrap(async (req, res) => {
+  const t = await ownTx(req), m = await me(req);
+  const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, m.id]);
+  if (a) return res.json(JSON.parse(a.body));
+  const d = await monthData(m.family_id, t.date.slice(0, 7));
+  let receipt = null;
+  if (t.receipt_id) {
+    const [[r]] = await pool.query('SELECT store,total,items FROM receipts WHERE id=?', [t.receipt_id]);
+    if (r) receipt = { store: r.store, total: r.total, items: JSON.parse(r.items) };
+  }
+  const ctx = {
+    person: { name: m.name, style: m.style, about: m.about },
+    registered_by: t.member_id === m.id ? 'a própria pessoa' : 'o parceiro(a)',
+    tx: { id: t.id, type: t.type === 'in' ? 'entrada' : 'saída', amount: t.amount, description: t.description, category: t.cat, box: t.box, date: t.date },
+    month: { entrou: d.summary.entrou, saiu: d.summary.saiu, saldo_atual: d.summary.saldo, previsto_fim_do_mes: d.summary.previsto },
+    boxes: d.boxes, receipt,
+  };
+  let body;
+  try { body = await ai.advice(ctx); }
+  catch (e) { console.error('ai', e.message); throw bad('A IA não respondeu agora. Tente de novo em instantes.', 502); }
+  await pool.query('INSERT INTO advice (tx_id,member_id,body) VALUES (?,?,?) ON DUPLICATE KEY UPDATE body=VALUES(body)', [t.id, m.id, JSON.stringify(body)]);
+  res.json(body);
+}));
+app.get('/api/advice', auth, wrap(async (req, res) => {
+  const [rows] = await pool.query(`SELECT a.body,a.created_at,t.id tx_id,t.description,t.amount,t.type,c.emoji cat_emoji
+    FROM advice a JOIN txs t ON t.id=a.tx_id LEFT JOIN categories c ON c.id=t.category_id
+    WHERE a.member_id=? ORDER BY a.id DESC LIMIT 50`, [req.session.mid]);
+  res.json({ items: rows.map(r => ({ ...r, body: JSON.parse(r.body) })) });
+}));
+
+// ---- Nota fiscal pela câmera ----
+app.post('/api/receipt/read', auth, wrap(async (req, res) => {
+  const img = String(req.body.image || '');
+  if (!/^data:image\/(jpeg|png|webp);base64,/.test(img)) throw bad('Envie uma foto');
+  res.json(await ai.readReceipt(img));
+}));
+
+// ---- Avisos entre o casal ----
+async function notifyOthers(fid, fromId, text, txId) {
+  const [others] = await pool.query('SELECT id FROM members WHERE family_id=? AND id<>?', [fid, fromId]);
+  for (const o of others) {
+    await pool.query('INSERT INTO notices (family_id,to_member,from_member,tx_id,text) VALUES (?,?,?,?,?)', [fid, o.id, fromId, txId, text.slice(0, 200)]);
+    if (!pushReady) continue;
+    const [subs] = await pool.query('SELECT * FROM push_subs WHERE member_id=?', [o.id]);
+    await Promise.all(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+      JSON.stringify({ title: 'Meio-Termo', body: text, url: txId ? `/#tx/${txId}` : '/' }), { TTL: 3600, urgency: 'high' })
+      .catch(e => (e.statusCode === 404 || e.statusCode === 410) && pool.query('DELETE FROM push_subs WHERE id=?', [s.id]))));
+  }
+}
+app.get('/api/notices', auth, wrap(async (req, res) => {
+  const [rows] = await pool.query(`SELECT n.id,n.text,n.tx_id,n.created_at,m.emoji,m.color FROM notices n JOIN members m ON m.id=n.from_member
+    WHERE n.to_member=? AND n.seen=0 ORDER BY n.id LIMIT 20`, [req.session.mid]);
+  res.json({ items: rows });
+}));
+app.post('/api/notices/seen', auth, wrap(async (req, res) => {
+  const ids = (req.body.ids || []).map(Number).filter(Boolean);
+  if (ids.length) await pool.query('UPDATE notices SET seen=1 WHERE to_member=? AND id IN (?)', [req.session.mid, ids]);
+  res.json({ ok: true });
+}));
+app.post('/api/push/subscribe', auth, wrap(async (req, res) => {
+  const s = req.body || {};
+  if (!s.endpoint || !s.keys?.p256dh || !s.keys?.auth) throw bad('Inscrição inválida');
+  await pool.query(`INSERT INTO push_subs (member_id,endpoint,p256dh,auth) VALUES (?,?,?,?)
+    ON DUPLICATE KEY UPDATE member_id=VALUES(member_id),p256dh=VALUES(p256dh),auth=VALUES(auth)`, [req.session.mid, s.endpoint, s.keys.p256dh, s.keys.auth]);
+  res.json({ ok: true });
+}));
+
+// ---- Arquivos do app ----
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+let pushReady = false;
+(async () => {
+  await ensureDatabase();
+  await migrate();
+  if (!(await getSetting('vapid_public'))) {
+    const k = webpush.generateVAPIDKeys();
+    await setSetting('vapid_public', k.publicKey); await setSetting('vapid_private', k.privateKey);
+  }
+  webpush.setVapidDetails(process.env.APP_URL || 'https://meiotermo.app', await getSetting('vapid_public'), await getSetting('vapid_private'));
+  pushReady = true;
+  const port = +(process.env.PORT || 3100);
+  app.listen(port).on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `A porta ${port} já está em uso (o Meio-Termo já está aberto?)` : e.message); process.exit(1); })
+    .on('listening', () => console.log(`Meio-Termo rodando em http://localhost:${port}  (IA: ${ai.enabled() ? 'ligada' : 'sem chave, usando dicas prontas'})`));
+})().catch(e => { console.error('Falha ao iniciar:', e.message); process.exit(1); });
