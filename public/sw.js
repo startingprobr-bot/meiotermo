@@ -1,5 +1,5 @@
 // Service worker: abre rápido (cópia do app) e recebe avisos do celular do parceiro(a)
-const C = 'tindin-v2', SHELL = ['/', '/css/app.css', '/js/app.js', '/js/sound.js', '/icons/icon.svg'];
+const C = 'tindin-v3', SHELL = ['/', '/css/app.css', '/js/app.js', '/js/import.js', '/js/sound.js', '/icons/icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

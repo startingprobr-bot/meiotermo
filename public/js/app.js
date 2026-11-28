@@ -307,7 +307,9 @@ function bindRows(root) { $$('.tx', root).forEach(b => b.onclick = () => { Sound
 function renderFeed(txs) {
   $('#count').textContent = txs.length ? `${txs.length} ${txs.length === 1 ? 'item' : 'itens'}` : '';
   if (!txs.length) {
-    $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-emo">🌱</span><b>Nada lançado em ${MONTHS_L[+S.ym.slice(5) - 1]} ainda</b><p style="margin:6px 0 16px">Toque no <b>+</b> para lançar ou na <b>câmera</b> para ler uma nota.</p></div></div>`;
+    $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-emo">🌱</span><b>Nada lançado em ${MONTHS_L[+S.ym.slice(5) - 1]} ainda</b><p style="margin:6px 0 16px">Toque no <b>+</b> para lançar ou na <b>câmera</b> para ler uma nota.</p>
+      <div class="btns"><button class="btn ghost sm" id="startIni">💰 Quanto temos hoje</button><button class="btn ghost sm" id="startImp">📥 Importar extrato</button></div></div></div>`;
+    $('#startIni').onclick = initialSheet; $('#startImp').onclick = importSheet;
     return;
   }
   const days = {};
@@ -694,7 +696,9 @@ function renderMe() {
         <div class="addrow" style="grid-template-columns:56px 1fr;margin:6px 0 0"><input id="ce" placeholder="🏷️" maxlength="8" style="text-align:center" aria-label="Emoji"><input id="cn" placeholder="Ex.: Pet, Farmácia…" aria-label="Nome"></div>
         <label class="mini">Faz parte da caixinha</label><select id="cb">${boxOptions('essencial')}</select>
         <button class="btn ghost sm" id="addCat" style="margin-top:10px">Adicionar categoria</button></div></div>
-    <div class="card set"><h4>Contas</h4><div id="accL"></div>
+    <div class="card set"><h4>Contas</h4>
+      <div class="btns" style="margin:4px 0 8px"><button class="btn ghost sm" id="iniB">💰 Saldo de hoje</button><button class="btn ghost sm" id="impB">📥 Importar extrato</button></div>
+      <div id="accL"></div>
       <div class="addrow" style="grid-template-columns:64px 1fr"><input id="ae" placeholder="💳" maxlength="4" style="text-align:center"><input id="an" placeholder="Ex.: Nubank, Inter…"></div>
       <p class="hint" style="text-align:left;margin:0 0 8px">Toque numa conta para trocar o emoji ou o nome.</p>
       <button class="btn ghost sm" id="addAcc" style="margin-bottom:12px">Adicionar conta</button></div>
@@ -722,7 +726,7 @@ function renderMe() {
     const row = (c, cls) => `<div class="mgr"><button class="mgr-e" data-ec="${c.id}"><span class="ti tn-${cls}">${esc(c.emoji)}</span>${esc(c.name)} <i class="pen">✏️</i></button><button data-dc="${c.id}" aria-label="Remover">${ic('x')}</button></div>`;
     $('#catL').innerHTML = catGroups('out').map(g => `<div class="cat-h">${g.label}</div>${g.cats.map(c => row(c, g.cls)).join('')}`).join('') +
       `<div class="cat-h">💰 Entradas</div>${catGroups('in')[0].cats.map(c => row(c, 'entrada')).join('')}`;
-    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}"><span class="ti tn-conta">${esc(a.emoji)}</span>${esc(a.name)} <i class="pen">✏️</i></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
+    $('#accL').innerHTML = S.accounts.map(a => `<div class="mgr"><button class="mgr-e" data-ea="${a.id}"><span class="ti tn-conta">${esc(a.emoji)}</span>${esc(a.name)} <i class="pen">✏️</i><span class="acc-bal num ${a.balance < 0 ? 'neg' : ''}">${brl(a.balance)}</span></button><button data-da="${a.id}" aria-label="Remover">${ic('x')}</button></div>`).join('');
     $$('[data-dc]').forEach(b => b.onclick = () => removeItem('categories', +b.dataset.dc));
     $$('[data-da]').forEach(b => b.onclick = () => removeItem('accounts', +b.dataset.da));
     $$('[data-ec]').forEach(b => b.onclick = () => editItem(b.closest('.mgr'), 'categories', S.categories.find(c => c.id === +b.dataset.ec)));
@@ -749,6 +753,7 @@ function renderMe() {
   $('#addCat').onclick = async () => {
     try { await api('/api/categories', { body: { name: $('#cn').value, emoji: $('#ce').value || '🏷️', kind: 'out', box: $('#cb').value } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
   };
+  $('#iniB').onclick = initialSheet; $('#impB').onclick = importSheet;
   $('#addAcc').onclick = async () => {
     try { await api('/api/accounts', { body: { name: $('#an').value, emoji: $('#ae').value || '💳' } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe(); } catch (e) { oops(e); }
   };

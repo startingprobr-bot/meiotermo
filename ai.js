@@ -85,6 +85,16 @@ async function readReceipt(dataUrl) {
     total: Math.round(total * 100) / 100, category: out.category || 'Mercado', items };
 }
 
+// Extrato importado: sugere a categoria das linhas que as regras não reconheceram. Devolve { índice: "nome da categoria" }
+async function categorize(items, cats) {
+  const out = await chat([
+    { role: 'system', content: 'Você classifica lançamentos de extrato bancário brasileiro nas categorias de uma família. Responda só JSON {"r":{"<i>":"<nome exato da categoria>"}}. Saída só em categorias de saída; entrada só em categorias de entrada. Se não der para saber, omita o item.' },
+    { role: 'user', content: JSON.stringify({ saida: cats.filter(c => c.kind === 'out').map(c => c.name), entrada: cats.filter(c => c.kind === 'in').map(c => c.name),
+      itens: items.map(x => ({ i: x.i, d: x.d, tipo: x.kind === 'in' ? 'entrada' : 'saída' })) }) },
+  ], 3000);
+  return out.r && typeof out.r === 'object' ? out.r : {};
+}
+
 // Dicas prontas (sem chave do GPT)
 const TIPS = [
   { emoji: '🌿', title: 'Respira antes de comprar', text: 'Uma caminhada de 10 minutos ou um copo d’água antes de decidir ajuda a separar vontade de necessidade.', kind: 'bem-estar' },
@@ -104,4 +114,4 @@ function fallback(ctx) {
 }
 const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-module.exports = { advice, readReceipt, enabled: () => !!KEY() };
+module.exports = { advice, readReceipt, categorize, enabled: () => !!KEY() };

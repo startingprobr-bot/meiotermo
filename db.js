@@ -60,7 +60,9 @@ const SCHEMA = [
 // Colunas novas em tabelas que já existem no servidor
 const COLUMNS = [
   ['families', 'about', 'TEXT NULL'], // "Nossa casa": quantas pessoas, crianças, rotina de compras
-  ['families', 'extras', 'TEXT NULL'], // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
+  ['families', 'extras', 'TEXT NULL'],
+  ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
+  ['txs', 'ext_id', 'VARCHAR(64) NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
 ];
 
 const DEFAULT_ACCOUNTS = [['Dinheiro', '💵'], ['Conta', '🏦'], ['Cartão', '💳'], ['Pix', '⚡']];

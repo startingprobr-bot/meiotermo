@@ -102,7 +102,10 @@ app.get('/api/me', auth, wrap(async (req, res) => {
   const [[family]] = await pool.query('SELECT id,name,invite_code,pct_essencial,pct_guardar,pct_viver,COALESCE(about,\'\') about,extras FROM families WHERE id=?', [fid]);
   family.extras = parseExtras(family.extras);
   const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
-  const [accounts] = await pool.query('SELECT id,name,emoji FROM accounts WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
+  // saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
+  const [accounts] = await pool.query(`SELECT a.id,a.name,a.emoji,a.initial,
+    a.initial + COALESCE((SELECT SUM(IF(t.type='in',t.amount,-t.amount)) FROM txs t WHERE t.account_id=a.id AND t.paid=1),0) balance
+    FROM accounts a WHERE a.family_id=? AND a.active=1 ORDER BY a.sort,a.id`, [fid]);
   const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
   res.json({ me: { id: m.id, name: m.name, emoji: m.emoji, color: m.color, style: m.style, about: m.about || '', email: m.email },
     family, members, accounts, categories, ai: ai.enabled(), vapid: await getSetting('vapid_public') });
@@ -153,14 +156,21 @@ app.post('/api/categories', auth, wrap(async (req, res) => {
 }));
 app.post('/api/accounts', auth, wrap(async (req, res) => {
   if (!String(req.body.name || '').trim()) throw bad('Dê um nome');
-  const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,sort) VALUES (?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 8)]);
+  const [r] = await pool.query('INSERT INTO accounts (family_id,name,emoji,initial,sort) VALUES (?,?,?,?,99)', [req.session.fid, String(req.body.name).trim().slice(0, 40), String(req.body.emoji || '💳').slice(0, 8), money(req.body.initial)]);
   res.json({ id: r.insertId });
+}));
+// "Quanto vocês têm hoje?": define o saldo inicial de várias contas de uma vez
+app.put('/api/accounts/initial', auth, wrap(async (req, res) => {
+  for (const a of (Array.isArray(req.body.accounts) ? req.body.accounts : []).slice(0, 50))
+    await pool.query('UPDATE accounts SET initial=? WHERE id=? AND family_id=?', [money(a.initial), +a.id, req.session.fid]);
+  res.json({ ok: true });
 }));
 app.put('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
   const fid = req.session.fid, name = String(req.body.name || '').trim().slice(0, 40), emoji = String(req.body.emoji || '').trim().slice(0, 8);
   if (!name) throw bad('Dê um nome');
   if (req.params.kind === 'accounts') {
-    await pool.query('UPDATE accounts SET name=?,emoji=? WHERE id=? AND family_id=?', [name, emoji || '💳', req.params.id, fid]);
+    await pool.query('UPDATE accounts SET name=?,emoji=?,initial=IF(? IS NULL,initial,?) WHERE id=? AND family_id=?',
+      [name, emoji || '💳', req.body.initial ?? null, money(req.body.initial), req.params.id, fid]);
   } else {
     const [[f]] = await pool.query('SELECT extras FROM families WHERE id=?', [fid]);
     const keys = ['essencial', 'guardar', 'viver', ...parseExtras(f.extras).map(x => x.k)];
@@ -174,6 +184,80 @@ app.put('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
 app.delete('/api/:kind(categories|accounts)/:id', auth, wrap(async (req, res) => {
   await pool.query(`UPDATE ${req.params.kind} SET active=0 WHERE id=? AND family_id=?`, [req.params.id, req.session.fid]);
   res.json({ ok: true });
+}));
+
+// ---- Importar extrato do banco ----
+// O arquivo (OFX ou CSV) é lido no próprio aparelho; aqui chegam só as linhas. Nada do arquivo é guardado.
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const GUESS_OUT = [
+  ['mercado', /mercado|supermerc|atacad|atacarejo|tenda|assai|carrefour|padaria|\bpa(o|es)\b|hortifr|acougue|sacolao|feira/],
+  ['lanche e delivery', /ifood|lanche|hot ?dog|pizza|sorvete|burger|restaurante|refeitorio|acai|delivery|lanchonete|cafeteria|churras/],
+  ['transporte', /combust|gasolina|etanol|posto|uber|\b99\b|pedagio|estacionamento|\btag\b|sem parar|onibus|metro/],
+  ['contas', /claro|vivo|\btim\b|internet|cemig|copel|enel|energia|\bluz\b|\bagua\b|sabesp|copasa|recarga|condomin/],
+  ['saude', /farmacia|drogaria|drogasil|medic|dentista|hospital|exame|clinica|laborat/],
+  ['cuidados', /cabelo|salao|manicure|barbearia|estetica|perfum|boticario|rocalle/],
+  ['presentes', /presente|aniversario|\bbolo\b/],
+  ['compras', /americanas|shopping|loja|roupa|calcado|chuteira|vestido|amazon|mercado ?livre|shein|magalu|utilidade/],
+  ['casa', /aluguel|shopee|moveis|armario|ventilador|construcao|eletro/],
+  ['educacao', /escola|faculdade|curso|livraria|material escolar/],
+  ['guardar', /poupanca|aplicacao|investimento|\bcdb\b|tesouro/],
+];
+const GUESS_IN = [['salario', /salario|folha|proventos/], ['reembolso', /estorno|reembolso|devolucao/]];
+
+async function guessCategories(fid, rows) {
+  const [cats] = await pool.query('SELECT id,name,kind FROM categories WHERE family_id=? AND active=1', [fid]);
+  const [hist] = await pool.query('SELECT description d, category_id c FROM txs WHERE family_id=? AND category_id IS NOT NULL ORDER BY id DESC LIMIT 3000', [fid]);
+  const seen = new Map(); for (const h of hist) { const k = norm(h.d); if (!seen.has(k)) seen.set(k, h.c); }
+  const byName = (kind, n) => cats.find(c => c.kind === kind && norm(c.name) === n)?.id;
+  const unsure = [];
+  const out = rows.map((r, i) => {
+    const kind = r.amount >= 0 ? 'in' : 'out', d = norm(r.description);
+    let c = seen.get(d); // 1) já lançaram algo com esse nome antes
+    if (c && !cats.some(x => x.id === c && x.kind === kind)) c = null;
+    c ||= cats.find(x => x.kind === kind && norm(x.name).length >= 4 && d.includes(norm(x.name)))?.id; // 2) nome da categoria aparece
+    if (!c) for (const [n, re] of kind === 'in' ? GUESS_IN : GUESS_OUT) if (re.test(d) && (c = byName(kind, n))) break; // 3) palavras conhecidas
+    if (!c) unsure.push({ i, d: r.description, kind });
+    return c || byName(kind, kind === 'in' ? 'extra' : 'outros') || null;
+  });
+  if (unsure.length && ai.enabled()) { // 4) o GPT ajuda com o que sobrou
+    const names = await ai.categorize(unsure.slice(0, 150), cats).catch(() => ({}));
+    for (const u of unsure) { const id = names[u.i] && cats.find(c => c.kind === u.kind && norm(c.name) === norm(names[u.i]))?.id; if (id) out[u.i] = id; }
+  }
+  return out;
+}
+const cleanRows = (rows) => (Array.isArray(rows) ? rows : []).slice(0, 1500).map(r => ({
+  date: /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : null, amount: money(r.amount),
+  description: String(r.description || '').trim().slice(0, 120) || 'Sem descrição', ext: String(r.ext || '').slice(0, 200),
+  category_id: +r.category_id || null, pending: r.pending === true,
+})).filter(r => r.date && r.amount && !/^saldo\b/i.test(r.description)); // linhas de "saldo" do banco não são lançamentos
+const extId = (r) => crypto.createHash('sha1').update(r.ext || `${r.date}|${r.amount}|${r.description}`).digest('hex').slice(0, 40);
+async function existingExt(fid, ids) {
+  if (!ids.length) return new Set();
+  const [r] = await pool.query('SELECT ext_id FROM txs WHERE family_id=? AND ext_id IN (?)', [fid, ids]);
+  return new Set(r.map(x => x.ext_id));
+}
+app.post('/api/import/preview', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, rows = cleanRows(req.body.rows);
+  if (!rows.length) throw bad('Não achei lançamentos nesse arquivo');
+  const cats = await guessCategories(fid, rows), ids = rows.map(extId), dup = await existingExt(fid, ids);
+  res.json({ rows: rows.map((r, i) => ({ ...r, category_id: cats[i], dup: dup.has(ids[i]) })) });
+}));
+app.post('/api/import', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, m = await me(req), rows = cleanRows(req.body.rows);
+  const [[acc]] = await pool.query('SELECT id,name FROM accounts WHERE id=? AND family_id=? AND active=1', [+req.body.account_id || 0, fid]);
+  const [cats] = await pool.query('SELECT id FROM categories WHERE family_id=?', [fid]);
+  const ok = new Set(cats.map(c => c.id)), ids = rows.map(extId), dup = await existingExt(fid, ids), t = today();
+  const values = [];
+  rows.forEach((r, i) => {
+    if (dup.has(ids[i])) return; dup.add(ids[i]);
+    values.push([fid, m.id, r.amount >= 0 ? 'in' : 'out', r.date, Math.abs(r.amount), r.description,
+      ok.has(r.category_id) ? r.category_id : null, acc?.id || null, !r.pending && r.date <= t ? 1 : 0, ids[i]]);
+  });
+  if (values.length) {
+    await pool.query('INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,ext_id) VALUES ?', [values]);
+    await notifyOthers(fid, m.id, `${m.emoji} ${m.name} importou ${values.length} lançamentos${acc ? ' de ' + acc.name : ''}`, null);
+  }
+  res.json({ added: values.length, skipped: rows.length - values.length });
 }));
 
 // ---- Mês: resumo, caixinhas e lançamentos ----
@@ -190,6 +274,9 @@ async function monthData(fid, ym) {
     COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='out' THEN amount END),0) saiu,
     COALESCE(SUM(CASE WHEN paid=0 AND date<=? THEN 1 END),0) pendentes
     FROM txs WHERE family_id=?`, [last, first, last, first, last, today(), fid]);
+  // saldo inicial das contas entra no saldo e no previsto (não conta como "entrou no mês")
+  const [[ini]] = await pool.query('SELECT COALESCE(SUM(initial),0) v FROM accounts WHERE family_id=? AND active=1', [fid]);
+  s.saldo = money(+s.saldo + +ini.v); s.previsto = money(+s.previsto + +ini.v);
   const [[f]] = await pool.query('SELECT pct_essencial,pct_guardar,pct_viver,extras FROM families WHERE id=?', [fid]);
   const [used] = await pool.query(`SELECT c.box, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
     WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ? GROUP BY c.box`, [fid, first, last]);

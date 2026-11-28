@@ -358,3 +358,23 @@ input[type=range] { padding: 0; border: 0; height: 30px; accent-color: var(--lav
 /* galeria na tela de novo lançamento */
 .from-gal { width: 100%; text-align: center; padding: 10px; margin: -4px 0 12px; border-radius: 14px; font-size: 13.5px; font-weight: 700; color: var(--soft); background: var(--lav-l); }
 .from-gal b { color: var(--lav-d); }
+
+/* Saldo das contas e importação de extrato */
+.acc-bal { margin-left: auto; font-size: 13.5px; font-weight: 800; color: var(--soft); padding-right: 10px; }
+.acc-bal.neg { color: var(--peach-d); }
+.mgr .mgr-e { display: flex; align-items: center; }
+.init-row { display: grid; grid-template-columns: auto 1fr 150px; align-items: center; gap: 4px; padding: 8px 0; border-bottom: 1.5px solid var(--line); }
+.init-v { display: flex; align-items: center; gap: 6px; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 0 10px; }
+.init-v span { color: var(--muted); font-weight: 800; font-size: 14px; }
+.init-v input { border: 0; padding: 10px 0; text-align: right; font-weight: 800; width: 100%; background: transparent; }
+.imp-list { max-height: 48vh; overflow: auto; margin: 4px -4px 0; padding: 0 4px; }
+.imp-row { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1.5px solid var(--line); transition: opacity .2s; }
+.imp-row.off { opacity: .4; }
+.imp-row .ti { position: relative; margin: 0; cursor: pointer; }
+.imp-row .ti select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.imp-row .mid { min-width: 0; }
+.imp-row .mid b { display: block; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp-row .mid small { color: var(--muted); font-weight: 700; font-size: 12px; }
+.imp-row .num { font-weight: 900; font-size: 14px; white-space: nowrap; }
+.imp-row .num.in { color: var(--mint-d); }
+.imp-row input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--lav-d); }
