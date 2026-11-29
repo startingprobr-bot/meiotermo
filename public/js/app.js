@@ -425,8 +425,8 @@ function renderFeed(txs) {
   $('#count').textContent = txs.length ? `${txs.length} ${txs.length === 1 ? 'item' : 'itens'}` : '';
   if (!txs.length) {
     $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-ic">${ic('leaf')}</span><b>Nada lançado em ${MONTHS_L[+S.ym.slice(5) - 1]} ainda</b><p style="margin:6px 0 16px">Toque no <b>+</b> para lançar ou na <b>câmera</b> para ler uma nota.</p>
-      <div class="btns"><button class="btn ghost sm" id="startIni">${ic('wallet')} Quanto temos hoje</button><button class="btn ghost sm" id="startImp">${ic('download')} Importar extrato</button></div></div></div>`;
-    $('#startIni').onclick = initialSheet; $('#startImp').onclick = importSheet;
+      <div class="btns"><button class="btn ghost sm" id="startIni">${ic('wallet')} Quanto temos hoje</button><button class="btn ghost sm" id="startImp">${ic('download')} Importar extrato</button><button class="btn ghost sm" id="startBill">${ic('receipt')} Lançar fatura</button></div></div></div>`;
+    $('#startIni').onclick = initialSheet; $('#startImp').onclick = importSheet; $('#startBill').onclick = billSheet;
     return;
   }
   const days = {};
@@ -515,7 +515,7 @@ function txForm(t = null, preset = {}) {
     <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
     ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
     <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
-    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota da galeria</button><button id="impX">${ic('download')} Extrato do banco</button></div>`}</div></div>`,
+    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota</button><button id="billX">${ic('receipt')} Fatura do cartão</button><button id="impX">${ic('download')} Extrato</button></div>`}</div></div>`,
   { onClose: () => { // fechou sem lançar: guarda o que já tinha preenchido
     if (!isNew || saved) return;
     const s = snap();
@@ -563,6 +563,7 @@ function txForm(t = null, preset = {}) {
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
+  $('#billX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); billSheet(); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
   // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total.

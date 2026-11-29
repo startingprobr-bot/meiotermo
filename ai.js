@@ -85,6 +85,33 @@ async function readReceipt(dataUrl) {
     total: Math.round(total * 100) / 100, category: out.category || 'Mercado', items };
 }
 
+// Fatura do cartão: prints do app do banco (várias imagens) ou o texto de um PDF que as regras não entenderam
+async function readBill({ images = [], text = '' }) {
+  if (!KEY()) throw Object.assign(new Error('Para ler prints da fatura, configure a chave do GPT (OPENAI_API_KEY). PDF e arquivo CSV/OFX funcionam sem ela.'), { status: 503 });
+  const content = [{ type: 'text', text: text ? `Texto da fatura:\n${text.slice(0, 30000)}` : 'Leia estas telas da fatura (podem ser várias partes da mesma fatura).' },
+    ...images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }))];
+  const out = await chat([
+    { role: 'system', content: `Você lê faturas de cartão de crédito brasileiras (PDF ou prints do app). Responda só JSON:
+{"due":"AAAA-MM-DD vencimento ou null","total":numero total da fatura ou null,
+"items":[{"date":"AAAA-MM-DD da compra ou null","description":"estabelecimento/produto","amount":numero,"installment":"5/6 ou null","refunded":true|false}]}
+- Uma linha por compra. amount positivo = compra; negativo = crédito/estorno.
+- Compras parceladas: amount é o valor DA PARCELA desta fatura e installment é "atual/total".
+- refunded=true se a compra aparece como reembolsada/estornada/cancelada.
+- NÃO inclua: pagamento da fatura anterior, subtotal, total, saldo, limite, juros simulados, IOF simulado.
+- Use ponto como decimal. Se não for fatura, devolva {"error":"não parece uma fatura"}.` },
+    { role: 'user', content },
+  ], 4000);
+  if (out.error) throw Object.assign(new Error('Não consegui ler: ' + out.error), { status: 422 });
+  const d = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null;
+  return {
+    due: d(out.due), total: +out.total || null,
+    items: (out.items || []).filter(i => i && i.description && +i.amount).slice(0, 300).map(i => ({
+      date: d(i.date), description: String(i.description).slice(0, 100), amount: Math.round(+i.amount * 100) / 100,
+      installment: /^\d{1,2}\/\d{1,2}$/.test(i.installment || '') ? i.installment : null, refunded: !!i.refunded,
+    })),
+  };
+}
+
 // Extrato importado: sugere a categoria das linhas que as regras não reconheceram. Devolve { índice: "nome da categoria" }
 async function categorize(items, cats) {
   const out = await chat([
@@ -114,4 +141,4 @@ function fallback(ctx) {
 }
 const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-module.exports = { advice, readReceipt, categorize, enabled: () => !!KEY() };
+module.exports = { advice, readReceipt, readBill, categorize, enabled: () => !!KEY() };

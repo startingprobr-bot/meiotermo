@@ -297,7 +297,14 @@ app.post('/api/import', auth, wrap(async (req, res) => {
   });
   if (values.length) {
     await pool.query('INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,ext_id) VALUES ?', [values]);
-    await notifyOthers(fid, m.id, `${m.emoji} ${m.name} importou ${values.length} lançamentos${acc ? ' de ' + acc.name : ''}`, null);
+    // fatura: o lançamento de valor único ("Cartão R$ 3.000") sai, as compras detalhadas entram no lugar
+    const rep = (Array.isArray(req.body.replace_ids) ? req.body.replace_ids : []).map(Number).filter(Boolean).slice(0, 4);
+    if (rep.length) {
+      await pool.query('DELETE FROM advice WHERE tx_id IN (SELECT id FROM txs WHERE family_id=? AND id IN (?))', [fid, rep]);
+      await pool.query('DELETE FROM txs WHERE family_id=? AND id IN (?) AND ext_id IS NULL', [fid, rep]);
+    }
+    await notifyOthers(fid, m.id, req.body.bill ? `${m.emoji} ${m.name} lançou a fatura${acc ? ' do ' + acc.name : ''}: ${values.length} compras`
+      : `${m.emoji} ${m.name} importou ${values.length} lançamentos${acc ? ' de ' + acc.name : ''}`, null);
   }
   res.json({ added: values.length, skipped: rows.length - values.length });
 }));
@@ -588,6 +595,24 @@ app.post('/api/receipt/read', auth, wrap(async (req, res) => {
   const img = String(req.body.image || '');
   if (!/^data:image\/(jpeg|png|webp);base64,/.test(img)) throw bad('Envie uma foto');
   res.json(await ai.readReceipt(img));
+}));
+
+// ---- Fatura do cartão ----
+app.post('/api/bill/read', auth, wrap(async (req, res) => {
+  const images = (Array.isArray(req.body.images) ? req.body.images : []).slice(0, 8).map(String)
+    .filter(i => /^data:image\/(jpeg|png|webp);base64,/.test(i));
+  const text = String(req.body.text || '').slice(0, 30000);
+  if (!images.length && !text) throw bad('Envie o PDF ou os prints da fatura');
+  res.json(await ai.readBill({ images, text }));
+}));
+// Já lançaram a fatura como um valor só ("Cartão R$ 3.000")? Acha para oferecer a troca pelas compras detalhadas
+app.get('/api/bill/match', auth, wrap(async (req, res) => {
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(req.query.due || '') ? req.query.due : today(), total = money(req.query.total);
+  const [rows] = await pool.query(`SELECT t.id,t.date,t.amount,t.description,a.name account FROM txs t LEFT JOIN accounts a ON a.id=t.account_id
+    WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN DATE_SUB(?, INTERVAL 25 DAY) AND DATE_ADD(?, INTERVAL 10 DAY) AND t.ext_id IS NULL
+    AND (ABS(t.amount-?)<0.02 OR t.description REGEXP 'fatura|cart[aã]o|cr[eé]dito' OR a.name REGEXP 'fatura|cart[aã]o|cr[eé]dito')
+    ORDER BY ABS(t.amount-?) LIMIT 4`, [req.session.fid, due, due, total, total]);
+  res.json({ rows: rows.map(r => ({ ...r, same: Math.abs(r.amount - total) < 0.02 })) });
 }));
 
 // ---- Avisos entre o casal ----
