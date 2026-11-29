@@ -112,6 +112,7 @@ function sheet(html, { onClose } = {}) {
     setTimeout(() => { bg.remove(); if (!$('#sheets').children.length) document.body.style.overflow = ''; onClose?.(); }, 220);
   };
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('[data-close]')) close(); });
+  bg._close = close; guardBack(); // o "voltar" do celular fecha esta janela
   // arrastar para baixo fecha
   const sh = $('.sheet', bg); let y0 = null;
   sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
@@ -209,8 +210,24 @@ function renderShell() {
   $('#cam').onclick = () => { Sound.play('tap'); $('#camInput').click(); };
   ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); });
 }
+// ---------- Botão "voltar" do celular ----------
+// Deixamos sempre uma "página extra" no histórico enquanto houver algo para voltar. Ao apertar voltar:
+// fecha a janela de cima → sai da seleção → volta para o Início → só então sai do app.
+let guarded = false;
+function guardBack() { if (!guarded) { history.pushState({ tindin: 1 }, ''); guarded = true; } }
+addEventListener('popstate', () => {
+  guarded = false;
+  const open = () => $$('#sheets .sheet-bg:not(.closing)');
+  if (open().length) open().at(-1)._close();
+  else if (S.sel) endSelect();
+  else if (S.tab && S.tab !== 'home') go('home');
+  else return history.back(); // nada para voltar: sai do app
+  if (open().length || S.sel || S.tab !== 'home') guardBack();
+});
+
 function go(tab) {
   S.tab = tab; if (S.sel) endSelect();
+  if (tab !== 'home') guardBack();
   $$('.nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   scrollTo({ top: 0 });
   if (tab === 'home') renderHome(); else if (tab === 'tips') renderTips(); else renderMe();
@@ -410,7 +427,7 @@ function bindRows(root) {
 // ---------- Ajustes em massa ----------
 // O ícone "Selecionar" liga o modo; aí cada toque marca/desmarca e a barra de baixo mostra as opções.
 function startSelect() {
-  S.sel = new Set();
+  S.sel = new Set(); guardBack();
   $('.nav')?.classList.add('hide');
   const bar = document.createElement('div');
   bar.className = 'bulk';
