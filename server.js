@@ -258,6 +258,7 @@ async function guessCategories(fid, rows, { detail = false } = {}) {
     const names = await ai.categorize(unsure.slice(0, 150), cats).catch(() => ({}));
     for (const u of unsure) { const id = names[u.i] && cats.find(c => c.kind === u.kind && norm(c.name) === norm(names[u.i]))?.id; if (id) { out[u.i] = id; src[u.i] = 'ia'; } }
   }
+  if (!detail) out.src = src; // de onde veio cada categoria: memoria | nome | palavra | ia (vazio = não soube, foi para Outros)
   return detail ? out.map((c, i) => ({ category_id: c, source: c ? src[i] : null })) : out;
 }
 // Sugestão de categoria enquanto a pessoa digita "O que foi?": memória da família primeiro, IA por último
@@ -282,7 +283,7 @@ app.post('/api/import/preview', auth, wrap(async (req, res) => {
   const fid = req.session.fid, rows = cleanRows(req.body.rows);
   if (!rows.length) throw bad('Não achei lançamentos nesse arquivo');
   const cats = await guessCategories(fid, rows), ids = rows.map(extId), dup = await existingExt(fid, ids);
-  res.json({ rows: rows.map((r, i) => ({ ...r, category_id: cats[i], dup: dup.has(ids[i]) })) });
+  res.json({ rows: rows.map((r, i) => ({ ...r, category_id: cats[i], source: cats.src[i] || null, dup: dup.has(ids[i]) })) });
 }));
 app.post('/api/import', auth, wrap(async (req, res) => {
   const fid = req.session.fid, m = await me(req), rows = cleanRows(req.body.rows);
@@ -296,7 +297,15 @@ app.post('/api/import', auth, wrap(async (req, res) => {
       ok.has(r.category_id) ? r.category_id : null, acc?.id || null, !r.pending && r.date <= t ? 1 : 0, ids[i]]);
   });
   if (values.length) {
-    await pool.query('INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,ext_id) VALUES ?', [values]);
+    // fatura: cria o "envelope" que agrupa as compras na lista (cada compra segue com a sua categoria e caixinha)
+    const b = req.body.bill && typeof req.body.bill === 'object' ? req.body.bill : null;
+    if (b) {
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : values[0][3];
+      const [x] = await pool.query('INSERT INTO bills (family_id,account_id,name,due,total) VALUES (?,?,?,?,?)',
+        [fid, acc?.id || null, String(b.name || `Fatura ${acc?.name || 'do cartão'}`).trim().slice(0, 80), due, b.total ? money(b.total) : null]);
+      values.forEach(v => v.push(x.insertId));
+    } else values.forEach(v => v.push(null));
+    await pool.query('INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,ext_id,bill_id) VALUES ?', [values]);
     // fatura: o lançamento de valor único ("Cartão R$ 3.000") sai, as compras detalhadas entram no lugar
     const rep = (Array.isArray(req.body.replace_ids) ? req.body.replace_ids : []).map(Number).filter(Boolean).slice(0, 4);
     if (rep.length) {
@@ -311,8 +320,8 @@ app.post('/api/import', auth, wrap(async (req, res) => {
 
 // ---- Mês: resumo, caixinhas e lançamentos ----
 const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.category_id,t.account_id,t.member_id,t.receipt_id,
-  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part,t.open_end
-  FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id`;
+  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part,t.open_end,t.bill_id,bl.name bill_name
+  FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id LEFT JOIN bills bl ON bl.id=t.bill_id`;
 
 // saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
 async function accountsOf(fid) {
@@ -604,6 +613,31 @@ app.post('/api/bill/read', auth, wrap(async (req, res) => {
   const text = String(req.body.text || '').slice(0, 30000);
   if (!images.length && !text) throw bad('Envie o PDF ou os prints da fatura');
   res.json(await ai.readBill({ images, text }));
+}));
+// Abrir uma fatura: o envelope + as compras de dentro
+app.get('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
+  const [[b]] = await pool.query('SELECT b.*, a.name account FROM bills b LEFT JOIN accounts a ON a.id=b.account_id WHERE b.id=? AND b.family_id=?', [req.params.id, req.session.fid]);
+  if (!b) throw bad('Fatura não encontrada', 404);
+  const [items] = await pool.query(`${TX_SELECT} WHERE t.bill_id=? AND t.family_id=? ORDER BY t.amount DESC`, [b.id, req.session.fid]);
+  res.json({ ...b, items });
+}));
+// Renomear a fatura ("Fatura Shopee")
+app.put('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
+  const name = String(req.body.name || '').trim().slice(0, 80);
+  if (!name) throw bad('Dê um nome');
+  await pool.query('UPDATE bills SET name=? WHERE id=? AND family_id=?', [name, req.params.id, req.session.fid]);
+  res.json({ ok: true });
+}));
+// Apagar a fatura inteira (todas as compras dela)
+app.delete('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
+  const fid = req.session.fid;
+  const [ids] = await pool.query('SELECT id FROM txs WHERE bill_id=? AND family_id=?', [req.params.id, fid]);
+  if (ids.length) {
+    await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [ids.map(r => r.id)]);
+    await pool.query('DELETE FROM txs WHERE id IN (?)', [ids.map(r => r.id)]);
+  }
+  await pool.query('DELETE FROM bills WHERE id=? AND family_id=?', [req.params.id, fid]);
+  res.json({ ok: true, removed: ids.length });
 }));
 // Já lançaram a fatura como um valor só ("Cartão R$ 3.000")? Acha para oferecer a troca pelas compras detalhadas
 app.get('/api/bill/match', auth, wrap(async (req, res) => {

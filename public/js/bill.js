@@ -131,7 +131,8 @@ function billSheet() {
   function billSheetReset() { close(); setTimeout(billSheet, 250); }
 
   // ---------- Conferir e lançar ----------
-  let rows = [], due = null, total = null, matches = [], replace = new Set();
+  let rows = [], due = null, total = null, matches = [], replace = new Set(), billName = '';
+  const SRC = { memoria: 'memória', nome: 'pelo nome', palavra: 'pelo nome', ia: 'IA' };
   async function review(bill) {
     due = bill.due; total = bill.total;
     if (!bill.items.length) { toast('😅 Não achei compras nessa fatura.', { err: true }); return billSheetReset(); }
@@ -160,6 +161,7 @@ function billSheet() {
     const diff = total ? Math.round((total - sum) * 100) / 100 : 0;
     $('#bill', el).innerHTML = `
       ${accChips()}
+      <label class="bill-name"><small>Nome na lista</small><input id="bName" maxlength="80" value="${esc(billName || `Fatura ${accName()}`)}"></label>
       <div class="bill-head card">
         <div><small>Vencimento</small><b>${due ? shortDate(due) : 'não achei'}</b></div>
         <div><small>Total da fatura</small><b class="num">${total ? brl(total) : '—'}</b></div>
@@ -175,21 +177,23 @@ function billSheet() {
       const kind = r.amount >= 0 ? 'in' : 'out', cat = S.categories.find(c => c.id === r.category_id && c.kind === kind);
       return `<div class="imp-row ${r.on ? '' : 'off'}">
         <label class="ti tn-${tone(cat?.box, kind)}">${emo(cat?.emoji || 'h:Tag01')}<select data-c="${i}" aria-label="Categoria">${opts(kind, cat?.id)}</select></label>
-        <div class="mid"><b>${esc(r.description)}</b><small>${r.buy ? 'compra ' + shortDate(r.buy) : ''}${cat ? ' · ' + esc(cat.name) : ''}${r.refunded ? ' · <span class="tag wait">reembolsado</span>' : ''}${r.dup ? ' · já lançado' : ''}</small></div>
+        <div class="mid"><b>${esc(r.description)}</b><small>${r.buy ? 'compra ' + shortDate(r.buy) : ''}${cat ? ' · ' + esc(cat.name) : ''}${r.source ? ` <span class="tag src">${SRC[r.source]}</span>` : r.picked ? '' : ' <span class="tag wait">confira</span>'}${r.refunded ? ' · <span class="tag wait">reembolsado</span>' : ''}${r.dup ? ' · já lançado' : ''}</small></div>
         <span class="num ${kind}">${kind === 'in' ? '+' : '-'} ${brl(Math.abs(r.amount))}</span>
         <input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} aria-label="Lançar esta compra"></div>`;
     }).join('');
     const n = rows.filter(r => r.on).length;
     $('#bGo', el).textContent = n ? `Lançar ${n} compra${n > 1 ? 's' : ''} no ${accName()}` : 'Nada marcado';
     $('#bGo', el).disabled = !n;
-    bindAcc(draw);
-    $$('[data-c]', el).forEach(s => s.onchange = () => { rows[+s.dataset.c].category_id = +s.value; Sound.play('tap'); draw(); });
+    bindAcc(() => { billName = ''; draw(); });
+    $('#bName', el).oninput = (e) => { billName = e.target.value; };
+    $$('[data-c]', el).forEach(s => s.onchange = () => { const r = rows[+s.dataset.c]; r.category_id = +s.value; r.source = null; r.picked = true; Sound.play('tap'); draw(); });
     $$('[data-on]', el).forEach(c => c.onchange = () => { rows[+c.dataset.on].on = c.checked; draw(); });
     $$('[data-rep]', el).forEach(c => c.onchange = () => { c.checked ? replace.add(+c.dataset.rep) : replace.delete(+c.dataset.rep); Sound.play('tap'); });
     $('#bGo', el).onclick = async () => {
       $('#bGo', el).disabled = true;
       try {
-        const r = await api('/api/import', { body: { account_id: acc, bill: true, replace_ids: [...replace], rows: rows.filter(x => x.on) } });
+        const name = ($('#bName', el).value || '').trim() || `Fatura ${accName()}`;
+        const r = await api('/api/import', { body: { account_id: acc, bill: { name, due, total }, replace_ids: [...replace], rows: rows.filter(x => x.on) } });
         Sound.play('out'); close();
         toast(`${ic('check')} ${r.added} compras lançadas no ${esc(accName())}${replace.size ? ' · o valor único foi trocado' : ''}`);
         localStorage.setItem('mt-bill-acc', acc);

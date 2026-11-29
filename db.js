@@ -51,6 +51,10 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, endpoint VARCHAR(600) NOT NULL,
   p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, UNIQUE KEY u (endpoint(255)), INDEX(member_id))`,
 `CREATE TABLE IF NOT EXISTS settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL)`,
+// Fatura do cartão: agrupa as compras (cada uma continua sendo um lançamento com sua categoria)
+`CREATE TABLE IF NOT EXISTS bills (
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, account_id INT NULL, name VARCHAR(80) NOT NULL,
+  due DATE NULL, total DECIMAL(12,2) NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id))`,
 // 👍/👎 nos conselhos: a IA lê os últimos para aprender o jeito de cada um
 `CREATE TABLE IF NOT EXISTS feedback (
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, tx_id INT NOT NULL, rating TINYINT NOT NULL,
@@ -64,6 +68,7 @@ const COLUMNS = [
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
   ['txs', 'ext_id', 'VARCHAR(64) NULL'],
   ['txs', 'open_end', 'TINYINT NOT NULL DEFAULT 0'], // "todo mês, sem data para acabar": o servidor vai criando os próximos meses
+  ['txs', 'bill_id', 'INT NULL'], // compra que veio de uma fatura de cartão (bills)
   ['txs', 'viver_part', 'DECIMAL(12,2) NULL'], // parte de uma compra de mercado que conta na caixinha Viver (mimos + conveniência escolhida)
   ['receipts', 'conv', 'VARCHAR(10) NULL'], // como a conveniência dessa nota conta: essencial | meio | viver
   ['members', 'reset_hash', 'VARCHAR(100) NULL'], // código de nova senha (guardado só o hash)

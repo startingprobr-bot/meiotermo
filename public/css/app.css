@@ -599,3 +599,26 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .bill-rep > small { color: var(--soft); font-weight: 700; font-size: 12.5px; margin-top: -4px; }
 .bill-rep label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; }
 .bill-rep input { width: 18px; height: 18px; flex: none; }
+
+/* fatura agrupada na lista */
+.tx .emo.stack { background: #F4F0F8; box-shadow: inset 0 0 0 1.5px #ECE6F2; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; place-items: stretch; }
+.tx .emo.stack > span { border-radius: 7px; display: grid; place-items: center; min-height: 0; }
+.tx .emo.stack > span:only-child { grid-column: span 2; grid-row: span 2; border-radius: 13px; }
+.tx .emo.stack > span:nth-child(3) { grid-column: span 2; }
+.tx .emo.stack > span svg { width: 13px; height: 13px; }
+.tx .emo.stack > span:only-child svg { width: 22px; height: 22px; }
+.bill-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0 14px; }
+.bill-g { padding: 6px; }
+.bill-gh { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; border-bottom: 1.5px dashed var(--line); margin-bottom: 2px; }
+.bill-gh .ti { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; }
+.bill-gh .ti svg { width: 17px; height: 17px; }
+.bill-gh b { flex: 1; font-weight: 900; }
+.bill-gh .num { font-weight: 900; }
+#bBtns input { flex: 1; min-width: 0; }
+.bill-name { display: block; margin: 10px 0 0; }
+.bill-name small { display: block; font-size: 12px; font-weight: 800; color: var(--soft); margin: 0 0 4px 4px; }
+.tag.src { background: var(--lav-l); color: var(--lav-d); }
+.tx .emo.stack { grid-template-rows: 1fr 1fr; }
+.tx .emo.stack > span:first-child:nth-last-child(2), .tx .emo.stack > span:first-child:nth-last-child(2) ~ span { grid-row: span 2; }
+.tx .emo.stack .ix { width: 13px; height: 13px; margin: 0; }
+.tx .emo.stack > span:only-child .ix { width: 22px; height: 22px; }

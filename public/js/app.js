@@ -341,9 +341,55 @@ function txRow(t, i = 0) {
       ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : t.open_end ? `<span class="tag">${ic('repeat')} todo mês</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
 }
+// Fatura do cartão na lista: uma linha com os ícones das categorias de dentro
+function billRow(g, i = 0) {
+  const total = g.items.reduce((a, t) => a + (t.type === 'in' ? -t.amount : t.amount), 0);
+  const cats = [...new Map(g.items.map(t => [t.category_id, t])).values()].slice(0, 3), unpaid = g.items.some(t => !t.paid);
+  return `<button class="tx out bill-row ${unpaid ? 'unpaid' : ''}" data-bill="${g.bill}" data-ids="${g.items.map(t => t.id).join(',')}" style="animation-delay:${Math.min(i, 12) * 35}ms">
+    <span class="tick">${ic('check')}</span><div class="emo stack">${cats.map(t => `<span class="tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || 'h:Tag01')}</span>`).join('')}</div>
+    <div class="mid"><b>${esc(g.name || 'Fatura do cartão')}</b><small>${g.items.length} ${g.items.length === 1 ? 'compra' : 'compras'}${g.items[0].account ? ' · ' + esc(g.items[0].account) : ''}
+      ${unpaid ? '<span class="tag wait">a pagar</span>' : ''}<span class="tag nota">${ic('receipt')} fatura</span></small></div>
+    <div class="val num">- ${brl(total)}</div></button>`;
+}
+// Abrir a fatura: as compras separadas por categoria, cada uma com o seu total
+async function openBill(id) {
+  let b; try { b = await api('/api/bill/' + id); } catch (e) { return oops(e); }
+  const total = b.items.reduce((a, t) => a + (t.type === 'in' ? -t.amount : t.amount), 0);
+  const groups = {};
+  b.items.forEach(t => { const g = groups[t.category_id || 0] ||= { t, sum: 0, items: [] }; g.sum += t.type === 'in' ? -t.amount : t.amount; g.items.push(t); });
+  const list = Object.values(groups).sort((x, y) => y.sum - x.sum);
+  const { el, close } = sheet(`<h2><span id="bTitle">${esc(b.name)}</span>${closeBtn}</h2>
+    <div class="det-head out"><div class="emo">${ic('receipt')}</div><div class="val num">- ${brl(total)}</div>
+      <p>${b.items.length} compras${b.account ? ' · ' + esc(b.account) : ''}${b.due ? ' · vence ' + shortDate(b.due) : ''}</p></div>
+    <div class="bill-groups">${list.map(g => `<div class="card list bill-g">
+      <div class="bill-gh"><span class="ti tn-${tone(g.t.box, g.t.type)}">${emo(g.t.cat_emoji || 'h:Tag01')}</span><b>${esc(g.t.cat || 'Sem categoria')}</b><span class="num">${brl(g.sum)}</span></div>
+      ${g.items.map((t, i) => txRow(t, i)).join('')}</div>`).join('')}</div>
+    <div class="btns" id="bBtns"><button class="btn ghost" id="bRen">${ic('edit')} Renomear</button><button class="btn danger" id="bDel">${ic('trash')} Apagar fatura</button></div>`);
+  bindRows(el); // tocar numa compra abre ela (dá para trocar a categoria)
+  $('#bRen', el).onclick = () => {
+    $('#bBtns', el).innerHTML = `<input id="bNm" maxlength="80" value="${esc(b.name)}"><button class="btn" id="bNmGo" style="flex:none;width:auto;padding:12px 18px">Salvar</button>`;
+    $('#bNm', el).focus();
+    $('#bNmGo', el).onclick = async () => {
+      const name = $('#bNm', el).value.trim(); if (!name) return;
+      try { await api('/api/bill/' + id, { method: 'PUT', body: { name } }); Sound.play('save'); close(); refresh(); } catch (e) { oops(e); }
+    };
+  };
+  // apagar a fatura inteira: o primeiro toque arma, o segundo apaga (sem janela de pergunta)
+  $('#bDel', el).onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!btn.classList.contains('sure')) { btn.classList.add('sure'); btn.innerHTML = `${ic('trash')} Apagar as ${b.items.length} compras?`; vibrate(12); return; }
+    try { await api('/api/bill/' + id, { method: 'DELETE' }); Sound.play('del'); close(); refresh(); toast(`${ic('trash')} Fatura apagada`); } catch (err) { oops(err); }
+  };
+}
+
 function bindRows(root) {
   $$('.tx', root).forEach(b => b.onclick = () => {
     Sound.play('tap');
+    if (b.dataset.bill) { // linha de fatura: abre, ou no modo seleção marca todas as compras dela
+      if (!S.sel || !b.closest('#feed')) return openBill(+b.dataset.bill);
+      const ids = b.dataset.ids.split(',').map(Number), all = ids.every(id => S.sel.has(id));
+      ids.forEach(id => (all ? S.sel.delete(id) : S.sel.add(id))); vibrate(6); return paintSelect();
+    }
     if (!S.sel || !b.closest('#feed')) return openTx(+b.dataset.id);
     const id = +b.dataset.id; S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); vibrate(6); paintSelect();
   });
@@ -378,7 +424,7 @@ function endSelect() {
 function paintSelect() {
   if (!S.sel) return;
   $('#feed')?.classList.add('selecting'); $('#selB')?.classList.add('on');
-  $$('#feed .tx').forEach(x => x.classList.toggle('sel', S.sel.has(+x.dataset.id)));
+  $$('#feed .tx').forEach(x => x.classList.toggle('sel', (x.dataset.ids ? x.dataset.ids.split(',').map(Number) : [+x.dataset.id]).every(id => S.sel.has(id))));
   const n = S.sel.size, all = (S.data?.txs || []).length;
   $('#selN').textContent = n ? `${n} ${n === 1 ? 'selecionado' : 'selecionados'}` : 'Toque nos lançamentos';
   $('#selAll').textContent = n && n === all ? 'Desmarcar' : 'Marcar todos';
@@ -432,9 +478,19 @@ function renderFeed(txs) {
   const days = {};
   txs.forEach(t => (days[t.date] ||= []).push(t));
   let i = 0;
+  // compras de uma mesma fatura de cartão viram uma linha só ("Fatura Shopee")
+  const grouped = (list) => {
+    const out = [], seen = {};
+    for (const t of list) {
+      if (!t.bill_id) { out.push(t); continue; }
+      if (!seen[t.bill_id]) out.push(seen[t.bill_id] = { bill: t.bill_id, name: t.bill_name, items: [] });
+      seen[t.bill_id].items.push(t);
+    }
+    return out;
+  };
   $('#feed').innerHTML = `<div class="card list">${Object.entries(days).map(([d, list]) => {
     const net = list.reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0);
-    return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${list.map(t => txRow(t, i++)).join('')}`;
+    return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${grouped(list).map(x => x.bill ? billRow(x, i++) : txRow(x, i++)).join('')}`;
   }).join('')}</div>`;
   bindRows($('#feed'));
   if (S.sel) { S.sel = new Set([...S.sel].filter(id => txs.some(t => t.id === id))); paintSelect(); }
