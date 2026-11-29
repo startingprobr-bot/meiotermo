@@ -390,11 +390,28 @@ async function openBill(id) {
   const { el, close } = sheet(`<h2><span id="bTitle">${esc(b.name)}</span>${closeBtn}</h2>
     <div class="det-head out"><div class="emo">${ic('receipt')}</div><div class="val num">- ${brl(total)}</div>
       <p>${b.items.length} compras${b.account ? ' · ' + esc(b.account) : ''}${b.due ? ' · vence ' + shortDate(b.due) : ''}</p></div>
+    <button class="switch bill-paid ${b.items.every(t => t.paid) ? 'on' : ''}" id="bPaid"><div>Fatura paga<small id="bPaidT"></small></div><i></i></button>
     <div class="bill-groups">${list.map(g => `<div class="card list bill-g">
       <div class="bill-gh"><span class="ti tn-${tone(g.t.box, g.t.type)}">${emo(g.t.cat_emoji || 'h:Tag01')}</span><b>${esc(g.t.cat || 'Sem categoria')}</b><span class="num">${brl(g.sum)}</span></div>
       ${g.items.map((t, i) => txRow(t, i)).join('')}</div>`).join('')}</div>
     <div class="btns" id="bBtns"><button class="btn ghost" id="bRen">${ic('edit')} Renomear</button><button class="btn danger" id="bDel">${ic('trash')} Apagar fatura</button></div>`);
   bindRows(el); // tocar numa compra abre ela (dá para trocar a categoria)
+  // um toque marca todas as compras da fatura como pagas (ou volta para "a pagar")
+  const paidT = () => {
+    const n = b.items.filter(t => !t.paid).length;
+    $('#bPaidT', el).textContent = !n ? 'Todas as compras pagas' : n === b.items.length ? 'Toque quando pagar a fatura' : `${n} de ${b.items.length} compras ainda a pagar`;
+  };
+  paidT();
+  $('#bPaid', el).onclick = async (e) => {
+    const btn = e.currentTarget, paid = !btn.classList.contains('on');
+    try {
+      await api(`/api/bill/${id}/paid`, { method: 'PATCH', body: { paid } });
+      b.items.forEach(t => { t.paid = paid ? 1 : 0; }); btn.classList.toggle('on', paid); paidT();
+      $$('.tx', el).forEach(r => r.classList.toggle('unpaid', !paid));
+      $$('.tx .tag.wait', el).forEach(t => t.classList.toggle('hide', paid));
+      Sound.play(paid ? 'out' : 'tap'); vibrate(10); refresh();
+    } catch (err) { oops(err); }
+  };
   $('#bRen', el).onclick = () => {
     $('#bBtns', el).innerHTML = `<input id="bNm" maxlength="80" value="${esc(b.name)}"><button class="btn" id="bNmGo" style="flex:none;width:auto;padding:12px 18px">Salvar</button>`;
     $('#bNm', el).focus();

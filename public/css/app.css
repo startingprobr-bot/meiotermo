@@ -699,3 +699,5 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .chart-tip { position: fixed; z-index: 90; pointer-events: none; background: var(--ink); color: #fff; padding: 8px 11px; border-radius: 12px; font-size: 12.5px; font-weight: 600; line-height: 1.45; box-shadow: 0 8px 24px rgba(59,53,82,.25); max-width: 240px; }
 .chart-tip b { display: block; font-weight: 900; }
 .chart-tip small { opacity: .75; }
+
+.bill-paid { margin: 4px 0 2px; }

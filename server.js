@@ -628,6 +628,12 @@ app.put('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
   await pool.query('UPDATE bills SET name=? WHERE id=? AND family_id=?', [name, req.params.id, req.session.fid]);
   res.json({ ok: true });
 }));
+// Pagou a fatura: todas as compras de dentro ficam pagas (ou voltam para "a pagar")
+app.patch('/api/bill/:id(\\d+)/paid', auth, wrap(async (req, res) => {
+  const paid = req.body.paid ? 1 : 0;
+  const [r] = await pool.query('UPDATE txs SET paid=? WHERE bill_id=? AND family_id=?', [paid, req.params.id, req.session.fid]);
+  res.json({ paid: !!paid, n: r.affectedRows });
+}));
 // Apagar a fatura inteira (todas as compras dela)
 app.delete('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
   const fid = req.session.fid;
