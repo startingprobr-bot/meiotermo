@@ -85,6 +85,38 @@ async function readReceipt(dataUrl) {
     total: Math.round(total * 100) / 100, category: out.category || 'Mercado', items };
 }
 
+// Conversa livre: a pessoa pergunta qualquer coisa sobre o dinheiro do casal
+async function ask(ctx, question, history = []) {
+  if (!KEY()) return { text: askFallback(ctx), ai: false };
+  const early = ctx.txCount < 15;
+  const sys = `${RULES.replace('no máximo 3 frases, até 300 caracteres no "text"', 'até 6 frases curtas')}
+A pessoa que pergunta se chama ${ctx.person.name} e ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
+    (ctx.person.about ? `\nO que ${ctx.person.name} contou sobre si: "${ctx.person.about}"` : '') +
+    (ctx.home ? `\nSobre a casa: "${ctx.home}"` : '') +
+    (early ? `\nA família começou a usar o app agora (${ctx.txCount} lançamentos). Diga com leveza que ainda está conhecendo vocês e que as análises ficam melhores com mais lançamentos; mesmo assim ajude com o que já dá.` : '') +
+    `\nVocê é também um educador financeiro paciente: explique termos simples quando surgirem (reserva de emergência, juros do cartão, Tesouro Selic, CDB), sem recomendar produto específico e sem prometer rendimento. Responda só com base nos dados do contexto; se não souber, diga.
+Responda só JSON: {"text":"resposta"}`;
+  const msgs = [{ role: 'system', content: sys }, { role: 'system', content: 'Dados da família: ' + JSON.stringify(ctx.data) },
+    ...history.slice(-8).map(h => ({ role: h.me ? 'user' : 'assistant', content: String(h.text).slice(0, 800) })), { role: 'user', content: question.slice(0, 800) }];
+  const out = await chat(msgs, 700);
+  return { text: String(out.text || '').slice(0, 1500), ai: true };
+}
+function askFallback(ctx) {
+  const s = ctx.data.mes;
+  return `Ainda não estou conectado à IA (falta a chave da OpenAI no servidor), então não consigo conversar de verdade. Mas já dá para contar: em ${s.nome} entrou ${brl(s.entrou)} e saiu ${brl(s.saiu)}. O saldo de vocês hoje é ${brl(s.saldo)}.`;
+}
+// Recado para o parceiro(a): reescreve no jeito de quem vai ler, sem mudar o pedido
+async function mediate({ from, to, text }) {
+  if (!KEY()) return { text, ai: false };
+  const out = await chat([{ role: 'system', content: `${RULES}
+Você vai entregar um recado de ${from.name} para ${to.name}, que é o(a) parceiro(a). ${to.name} ${STYLE[to.style] || STYLE.equilibrado}` +
+    (to.about ? `\nO que ${to.name} contou sobre si: "${to.about}"` : '') +
+    `\nReescreva o recado em primeira pessoa (como se ${from.name} falasse), no jeito que ${to.name} recebe melhor: carinhoso, sem acusação, sem ironia, sem "você sempre/nunca".
+Mantenha o pedido e os números exatamente. Não invente fatos. No máximo 4 frases. Responda só JSON: {"text":"recado reescrito"}` },
+  { role: 'user', content: text.slice(0, 1000) }], 400);
+  return { text: String(out.text || text).slice(0, 1000), ai: true };
+}
+
 // Fatura do cartão: prints do app do banco (várias imagens) ou o texto de um PDF que as regras não entenderam
 async function readBill({ images = [], text = '' }) {
   if (!KEY()) throw Object.assign(new Error('Para ler prints da fatura, configure a chave do GPT (OPENAI_API_KEY). PDF e arquivo CSV/OFX funcionam sem ela.'), { status: 503 });
@@ -141,4 +173,4 @@ function fallback(ctx) {
 }
 const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-module.exports = { advice, readReceipt, readBill, categorize, enabled: () => !!KEY() };
+module.exports = { advice, ask, mediate, readReceipt, readBill, categorize, enabled: () => !!KEY() };

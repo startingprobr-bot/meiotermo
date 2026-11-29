@@ -649,17 +649,91 @@ app.get('/api/bill/match', auth, wrap(async (req, res) => {
   res.json({ rows: rows.map(r => ({ ...r, same: Math.abs(r.amount - total) < 0.02 })) });
 }));
 
+// ---- Gráficos: para onde foi o dinheiro no mês + entrou/saiu dos últimos 6 meses ----
+const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+app.get('/api/stats', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, ym = /^\d{4}-\d{2}$/.test(req.query.ym || '') ? req.query.ym : today().slice(0, 7);
+  const first = `${ym}-01`, last = ymd(new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0))), start = addMonths(first, -5);
+  const [cats] = await pool.query(`SELECT c.id, COALESCE(c.name,'Sem categoria') name, c.emoji, c.box, SUM(t.amount) v, COUNT(*) n
+    FROM txs t LEFT JOIN categories c ON c.id=t.category_id WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ?
+    GROUP BY c.id, c.name, c.emoji, c.box ORDER BY v DESC`, [fid, first, last]);
+  const [months] = await pool.query(`SELECT DATE_FORMAT(date,'%Y-%m') ym, SUM(IF(type='in',amount,0)) entrou, SUM(IF(type='out',amount,0)) saiu
+    FROM txs WHERE family_id=? AND date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start, last]);
+  const all = Array.from({ length: 6 }, (_, i) => addMonths(start, i).slice(0, 7))
+    .map(k => { const r = months.find(x => x.ym === k); return { ym: k, entrou: money(r?.entrou || 0), saiu: money(r?.saiu || 0) }; });
+  res.json({ ym, cats: cats.map(c => ({ ...c, v: money(c.v) })), months: all });
+}));
+
+// ---- Pergunte ao Tindin (IA) ----
+async function askContext(m) {
+  const ym = today().slice(0, 7), d = await monthData(m.family_id, ym);
+  const [[fam]] = await pool.query('SELECT about FROM families WHERE id=?', [m.family_id]);
+  const [[cnt]] = await pool.query('SELECT COUNT(*) n FROM txs WHERE family_id=?', [m.family_id]);
+  const [cats] = await pool.query(`SELECT c.name, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
+    WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ? GROUP BY c.name ORDER BY v DESC LIMIT 12`, [m.family_id, d.first, d.last]);
+  const [recent] = await pool.query(`SELECT t.date, t.type, t.amount, t.description, c.name cat FROM txs t LEFT JOIN categories c ON c.id=t.category_id
+    WHERE t.family_id=? AND t.date<=? ORDER BY t.date DESC, t.id DESC LIMIT 40`, [m.family_id, today()]);
+  const [accs] = await pool.query('SELECT name FROM accounts WHERE family_id=? AND active=1', [m.family_id]);
+  const bal = await accountsOf(m.family_id);
+  return {
+    person: { name: m.name, style: m.style, about: m.about }, home: fam?.about || null, txCount: +cnt.n,
+    data: { hoje: today(), mes: { nome: MES[+ym.slice(5) - 1], ...d.summary }, caixinhas: d.boxes, gastos_por_categoria: cats.map(c => ({ ...c, v: money(c.v) })),
+      contas: bal.map(a => ({ nome: a.name, saldo: a.balance })), ultimos_lancamentos: recent, total_contas: accs.length },
+  };
+}
+app.post('/api/ask', auth, wrap(async (req, res) => {
+  const q = String(req.body.q || '').trim();
+  if (!q) throw bad('Escreva sua pergunta');
+  const m = await me(req), history = Array.isArray(req.body.history) ? req.body.history : [];
+  res.json(await ai.ask(await askContext(m), q, history));
+}));
+
+// ---- Recados do casal: a IA reescreve no jeito de quem vai ler ----
+const partnerOf = async (m, name) => {
+  const [others] = await pool.query('SELECT * FROM members WHERE family_id=? AND id<>?', [m.family_id, m.id]);
+  return others.find(o => norm(o.name) === norm(name || '')) || others[0];
+};
+app.post('/api/messages/preview', auth, wrap(async (req, res) => {
+  const m = await me(req), to = await partnerOf(m, req.body.to), text = String(req.body.text || '').trim().slice(0, 1000);
+  if (!to) throw bad('Convide seu par para a família primeiro (Eu → Nossa família)');
+  if (!text) throw bad('Escreva o recado');
+  const r = await ai.mediate({ from: m, to, text });
+  res.json({ to: { id: to.id, name: to.name }, ...r });
+}));
+app.post('/api/messages', auth, wrap(async (req, res) => {
+  const m = await me(req), to = await partnerOf(m, req.body.to);
+  const original = String(req.body.original || '').trim().slice(0, 1000), text = String(req.body.text || original).trim().slice(0, 1000);
+  if (!to || !text) throw bad('Recado vazio');
+  const [x] = await pool.query('INSERT INTO messages (family_id,from_member,to_member,original,text) VALUES (?,?,?,?,?)', [m.family_id, m.id, to.id, original || text, text]);
+  await notifyMember(m.family_id, m.id, to.id, `💌 ${m.name}: ${text}`, null, '/#chat');
+  res.json({ id: x.insertId });
+}));
+// quem escreveu vê o original e o que foi entregue; quem recebeu vê só o que chegou
+app.get('/api/messages', auth, wrap(async (req, res) => {
+  const mid = req.session.mid;
+  const [rows] = await pool.query(`SELECT id,from_member,to_member,original,text,seen,created_at FROM messages
+    WHERE family_id=? AND (from_member=? OR to_member=?) ORDER BY id DESC LIMIT 40`, [req.session.fid, mid, mid]);
+  await pool.query('UPDATE messages SET seen=1 WHERE to_member=? AND seen=0', [mid]);
+  res.json({ items: rows.reverse().map(r => ({ id: r.id, mine: r.from_member === mid, from: r.from_member, text: r.text,
+    original: r.from_member === mid && r.original !== r.text ? r.original : null, seen: !!r.seen, at: r.created_at })) });
+}));
+app.get('/api/messages/unread', auth, wrap(async (req, res) => {
+  const [[r]] = await pool.query('SELECT COUNT(*) n FROM messages WHERE to_member=? AND seen=0', [req.session.mid]);
+  res.json({ n: +r.n });
+}));
+
 // ---- Avisos entre o casal ----
+async function notifyMember(fid, fromId, toId, text, txId, url) {
+  await pool.query('INSERT INTO notices (family_id,to_member,from_member,tx_id,text) VALUES (?,?,?,?,?)', [fid, toId, fromId, txId, text.slice(0, 200)]);
+  if (!pushReady) return;
+  const [subs] = await pool.query('SELECT * FROM push_subs WHERE member_id=?', [toId]);
+  await Promise.all(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+    JSON.stringify({ title: 'Tindin', body: text.slice(0, 240), url: url || (txId ? `/#tx/${txId}` : '/') }), { TTL: 3600, urgency: 'high' })
+    .catch(e => (e.statusCode === 404 || e.statusCode === 410) && pool.query('DELETE FROM push_subs WHERE id=?', [s.id]))));
+}
 async function notifyOthers(fid, fromId, text, txId) {
   const [others] = await pool.query('SELECT id FROM members WHERE family_id=? AND id<>?', [fid, fromId]);
-  for (const o of others) {
-    await pool.query('INSERT INTO notices (family_id,to_member,from_member,tx_id,text) VALUES (?,?,?,?,?)', [fid, o.id, fromId, txId, text.slice(0, 200)]);
-    if (!pushReady) continue;
-    const [subs] = await pool.query('SELECT * FROM push_subs WHERE member_id=?', [o.id]);
-    await Promise.all(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-      JSON.stringify({ title: 'Tindin', body: text, url: txId ? `/#tx/${txId}` : '/' }), { TTL: 3600, urgency: 'high' })
-      .catch(e => (e.statusCode === 404 || e.statusCode === 410) && pool.query('DELETE FROM push_subs WHERE id=?', [s.id]))));
-  }
+  for (const o of others) await notifyMember(fid, fromId, o.id, text, txId);
 }
 app.get('/api/notices', auth, wrap(async (req, res) => {
   const [rows] = await pool.query(`SELECT n.id,n.text,n.tx_id,n.created_at,m.emoji,m.color FROM notices n JOIN members m ON m.id=n.from_member

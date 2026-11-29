@@ -188,6 +188,7 @@ async function boot() {
 function route() {
   const m = location.hash.match(/^#tx\/(\d+)/);
   if (m) { history.replaceState(null, '', '/'); openTx(+m[1]); }
+  else if (location.hash === '#chat') { history.replaceState(null, '', '/'); chatSheet(); } // aviso de recado do par
 }
 addEventListener('hashchange', route);
 
@@ -195,7 +196,7 @@ function renderShell() {
   $('#app').innerHTML = `<main class="wrap" id="main"></main>
   <nav class="nav">
     <button data-tab="home" aria-label="Início">${icNav('home')}</button>
-    <button data-tab="tips" aria-label="Conselhos">${icNav('tips')}<i class="badge hide" id="tipBadge"></i></button>
+    <button data-tab="tips" aria-label="Análise e conselhos">${icNav('tips')}<i class="badge hide" id="tipBadge"></i></button>
     <button class="plus" id="plus" aria-label="Novo lançamento">${ic('plus')}</button>
     <button class="cam" id="cam" aria-label="Ler nota fiscal">${icNav('cam')}</button>
     <button data-tab="me" aria-label="Eu">${icNav('user')}</button>
@@ -218,6 +219,15 @@ const memberOf = (id) => S.members.find(m => m.id === id) || { emoji: '🙂', co
 const partner = () => S.members.find(m => m.id !== S.me.id);
 
 // ---------- Início ----------
+// Barra de meses contínua: rola de lado e depois de dezembro vem janeiro (o ano aparece pequeno em janeiro)
+const addYm = (ym, n) => { const d = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1)); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`; };
+function monthChips() {
+  const nowYm = todayStr().slice(0, 7);
+  return Array.from({ length: 49 }, (_, i) => addYm(S.ym, i - 24)).map((k, i) => {
+    const mo = +k.slice(5), yr = k.slice(0, 4), showYr = mo === 1 || i === 0 || yr !== nowYm.slice(0, 4) && k === S.ym;
+    return `<button class="mchip ${k === S.ym ? 'on' : ''} ${k === nowYm ? 'now' : ''}" data-ym="${k}">${MONTHS[mo - 1]}${showYr ? `<small>${yr}</small>` : ''}</button>`;
+  }).join('');
+}
 function renderHome() {
   const [y, m] = S.ym.split('-').map(Number), nowYm = todayStr().slice(0, 7);
   const greet = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
@@ -225,13 +235,11 @@ function renderHome() {
   <header class="top">
     <div class="couple">${S.members.map(p => `<div class="avatar" style="background:${p.color}" title="${esc(p.name)}">${esc(p.emoji)}</div>`).join('')}</div>
     <div class="hello grow"><b>${greet}, ${esc(S.me.name)}</b><span>${esc(S.family.name)}</span></div>
+    <button class="icon-btn ai-btn" id="aiB" aria-label="Pergunte ao Tindin">${ic('ai')}<i class="badge hide" id="aiBadge"></i></button>
     <button class="icon-btn" id="snd" aria-label="Som">${ic(Sound.on() ? 'sound' : 'mute')}</button>
     <button class="icon-btn" id="srch" aria-label="Buscar">${ic('search')}</button>
   </header>
-  <div class="months" id="months">
-    <div class="year"><button data-y="-1" aria-label="Ano anterior">${ic('left')}</button>${y}<button data-y="1" aria-label="Próximo ano">${ic('right')}</button></div>
-    ${MONTHS.map((n, i) => { const k = `${y}-${pad(i + 1)}`; return `<button class="mchip ${k === S.ym ? 'on' : ''} ${k === nowYm ? 'now' : ''}" data-ym="${k}">${n}</button>`; }).join('')}
-  </div>
+  <div class="months" id="months">${monthChips()}</div>
   <div class="grid">
     <section class="side">
       <button class="install hide" id="inst"><span class="ie">${ic('phone')}</span><span class="grow"><b>Instale no seu celular</b><small>Vira um ícone na tela, abre como app</small></span><span class="inst-x" id="instX" aria-label="Agora não">${ic('x')}</span></button>
@@ -256,10 +264,11 @@ function renderHome() {
     </section>
   </div>`;
   $$('#months .mchip').forEach(b => b.onclick = () => { S.ym = b.dataset.ym; Sound.play('tap'); vibrate(8); renderHome(); });
-  $$('#months [data-y]').forEach(b => b.onclick = () => { S.ym = `${y + +b.dataset.y}-${pad(m)}`; Sound.play('tap'); renderHome(); });
-  $('#months .mchip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  { const box = $('#months'), on = $('#months .mchip.on'); if (on) box.scrollLeft = on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2; }
   $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
+  $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
+  checkRecados();
   $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
   $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
   $('#selB').onclick = () => { Sound.play('tap'); S.sel ? endSelect() : startSelect(); };
@@ -293,9 +302,12 @@ function renderAccBal(total) {
   // lançamentos sem conta entram no total; mostra a diferença para a soma bater
   const rest = Math.round((total - S.accounts.reduce((s, a) => s + (+a.balance || 0), 0)) * 100) / 100;
   const line = (e, n, v) => `<span>${emo(e)} ${esc(n)} <b class="num ${v < 0 ? 'neg' : ''}">${brl(v || 0)}</b></span>`;
-  box.innerHTML = S.accounts.map(a => line(a.emoji, a.name, a.balance)).join('')
-    + (rest ? line('h:Tag01', 'Sem conta', rest) : '')
-    + `<button class="ed" id="accEd">${ic('edit')} ajustar</button>`;
+  // começa recolhido; tocar em "ver contas" abre (e o app lembra a escolha)
+  const open = localStorage.getItem('mt-acc-open') === '1', n = S.accounts.length + (rest ? 1 : 0);
+  box.innerHTML = `<button class="acc-tog ${open ? 'on' : ''}" id="accTog">${ic('wallet')} ${open ? 'esconder contas' : `ver ${n} ${n === 1 ? 'conta' : 'contas'}`}<span class="dd-chev">${ic('right')}</span></button>
+    <div class="acc-list ${open ? '' : 'hide'}">${S.accounts.map(a => line(a.emoji, a.name, a.balance)).join('')}
+    ${rest ? line('h:Tag01', 'Sem conta', rest) : ''}<button class="ed" id="accEd">${ic('edit')} ajustar</button></div>`;
+  $('#accTog').onclick = () => { Sound.play('tap'); localStorage.setItem('mt-acc-open', open ? '0' : '1'); renderAccBal(total); };
   $('#accEd').onclick = () => { Sound.play('tap'); initialSheet(); };
 }
 
@@ -942,7 +954,12 @@ function boxesSheet() {
 // ---------- Conselhos ----------
 async function renderTips() {
   $('#tipBadge')?.classList.add('hide');
-  $('#main').innerHTML = `<h1 class="page-t">Seus conselhos</h1><p class="page-s">Só você vê o que está aqui. ${partner() ? `${esc(partner().name)} tem os conselhos dele(a), também só para ele(a).` : ''}</p><div class="tips" id="tl">${thinking}</div>`;
+  // Análise: gráficos do mês escolhido no início + os conselhos que só a pessoa vê
+  $('#main').innerHTML = `<h1 class="page-t">Análise</h1><p class="page-s">Como o dinheiro de vocês se movimentou em ${MONTHS_L[+S.ym.slice(5) - 1]}. Toque nas barras para ver detalhes.</p>
+    <div class="charts" id="charts"></div>
+    <div class="section-t" style="margin-top:18px"><h3>Seus conselhos</h3></div>
+    <p class="page-s" style="margin-top:4px">Só você vê. ${partner() ? `${esc(partner().name)} tem os conselhos dele(a), também só para ele(a).` : ''}</p><div class="tips" id="tl">${thinking}</div>`;
+  renderCharts($('#charts'));
   try {
     const { items } = await api('/api/advice');
     $('#tl').innerHTML = items.length ? items.map((a, i) => `<div class="advice" data-id="${a.tx_id}" style="animation-delay:${i * 40}ms">

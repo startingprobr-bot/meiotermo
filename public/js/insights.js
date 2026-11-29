@@ -1,0 +1,176 @@
+// Tindin · "Pergunte ao Tindin" (conversa com a IA + recados para o par) e os gráficos de gastos.
+
+// ---------- Conversa ----------
+// O histórico da conversa com a IA fica só neste aparelho, durante o uso. Os recados ficam guardados no servidor.
+const CHAT = { history: [] };
+const foldName = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const timeOf = (d) => new Date(String(d).replace(' ', 'T') + (String(d).endsWith('Z') ? '' : 'Z')).getTime() || Date.now();
+
+async function chatSheet() {
+  const p = partner();
+  const { el } = sheet(`<div class="chat"><h2><span class="chat-t">${ic('ai')} Pergunte ao Tindin</span>${closeBtn}</h2>
+    <div class="chat-l" id="chL"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span></div></div>
+    <div class="chat-at hide" id="chAt"></div>
+    <div class="chat-in"><textarea id="chQ" rows="1" maxlength="800" placeholder="Pergunte qualquer coisa${p ? ` ou @${esc(p.name)} para mandar um recado` : ''}"></textarea>
+      <button class="chat-go" id="chGo" aria-label="Enviar">${ic('right')}</button></div></div>`);
+  const list = $('#chL', el), q = $('#chQ', el);
+  let recados = [];
+  const bubble = (b) => {
+    if (b.kind === 'ai') return `<div class="bub ai"><span class="who">${ic('ai')}</span><p>${esc(b.text).replace(/\n/g, '<br>')}</p></div>`;
+    if (b.kind === 'me') return `<div class="bub me"><p>${esc(b.text)}</p></div>`;
+    if (b.kind === 'msg') { // recado do casal
+      const who = memberOf(b.from), to = b.mine ? S.members.find(m => m.id !== b.from) : S.me;
+      return `<div class="bub ${b.mine ? 'me' : 'them'} msg">${b.mine ? '' : `<span class="who av" style="background:${who.color}">${esc(who.emoji)}</span>`}
+        <div><small class="tag-msg">${ic('heart')} ${b.mine ? `recado para ${esc(to?.name || '')}` : `recado de ${esc(who.name)}`}</small><p>${esc(b.text)}</p>
+        ${b.original ? `<small class="orig">Você escreveu: "${esc(b.original)}"</small>` : ''}</div></div>`;
+    }
+    return '';
+  };
+  const paint = () => {
+    const items = [...recados.map(r => ({ kind: 'msg', ...r, t: timeOf(r.at) })), ...CHAT.history.map(h => ({ ...h, kind: h.me ? 'me' : 'ai' }))].sort((a, b) => a.t - b.t);
+    list.innerHTML = items.length ? items.map(bubble).join('') : `<div class="chat-empty"><span class="big-ic">${ic('ai')}</span>
+      <b>Oi, ${esc(S.me.name)}! Pergunte o que quiser sobre o dinheiro de vocês.</b>
+      <div class="chips">${['Para onde foi nosso dinheiro este mês?', 'Quanto ainda dá para gastar no Viver?', 'O que é reserva de emergência?']
+        .map(s => `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join('')}${p ? `<button class="chip at" data-s="@${esc(p.name)} ">${ic('heart')} Recado para ${esc(p.name)}</button>` : ''}</div></div>`;
+    $$('[data-s]', list).forEach(c => c.onclick = () => { q.value = c.dataset.s; q.focus(); grow(); atHint(); if (!c.dataset.s.startsWith('@')) send(); });
+    list.scrollTop = list.scrollHeight;
+  };
+  const grow = () => { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight, 120) + 'px'; };
+  // digitou "@": sugere o nome do par
+  const atHint = () => {
+    const m = q.value.match(/^@(\S*)$/), box = $('#chAt', el);
+    box.classList.toggle('hide', !(m && p && foldName(p.name).startsWith(foldName(m[1]))));
+    if (!p) return;
+    box.innerHTML = `<button class="chip at">${ic('heart')} @${esc(p.name)} <small>mandar recado</small></button>`;
+    $('button', box).onclick = () => { q.value = `@${p.name} `; q.focus(); box.classList.add('hide'); };
+  };
+  q.oninput = () => { grow(); atHint(); };
+  q.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  $('#chGo', el).onclick = () => send();
+
+  async function send() {
+    const text = q.value.trim(); if (!text) return;
+    const at = text.match(/^@(\S+)\s+([\s\S]+)/);
+    if (at) return recado(at[1], at[2].trim());
+    if (/^@/.test(text)) return toast(`Escreva o recado depois do nome. Ex.: @${esc(p?.name || 'Carol')} vamos combinar o mercado?`);
+    q.value = ''; grow(); Sound.play('tap');
+    CHAT.history.push({ me: true, text, t: Date.now() }); paint();
+    list.insertAdjacentHTML('beforeend', `<div class="bub ai"><span class="who">${ic('ai')}</span><p><span class="dots"><i></i><i></i><i></i></span></p></div>`);
+    list.scrollTop = list.scrollHeight;
+    try {
+      const r = await api('/api/ask', { body: { q: text, history: CHAT.history.slice(-9, -1) } });
+      CHAT.history.push({ me: false, text: r.text, t: Date.now() }); Sound.play('advice');
+    } catch (e) { CHAT.history.push({ me: false, text: 'Não consegui responder agora. Tente de novo em instantes.', t: Date.now() }); }
+    paint();
+  }
+  // Recado: a IA reescreve no jeito de quem vai ler; a pessoa confere antes de enviar
+  async function recado(name, text) {
+    q.value = ''; grow();
+    const card = document.createElement('div'); card.className = 'bub me msg pending';
+    card.innerHTML = `<div><small class="tag-msg">${ic('heart')} preparando o recado…</small><p><span class="dots"><i></i><i></i><i></i></span></p></div>`;
+    list.append(card); list.scrollTop = list.scrollHeight;
+    let pv;
+    try { pv = await api('/api/messages/preview', { body: { to: name, text } }); } catch (e) { card.remove(); q.value = `@${name} ${text}`; return oops(e); }
+    card.innerHTML = `<div><small class="tag-msg">${ic('heart')} ${pv.ai ? `vai chegar assim para ${esc(pv.to.name)}` : `recado para ${esc(pv.to.name)}`}</small><p>${esc(pv.text)}</p>
+      ${pv.ai ? `<small class="orig">Você escreveu: "${esc(text)}"</small>` : '<small class="orig">A IA está sem chave, então o recado vai do seu jeito.</small>'}
+      <div class="msg-btns"><button class="btn sm" data-go="ai">Enviar</button>${pv.ai ? '<button class="btn ghost sm" data-go="mine">Do meu jeito</button>' : ''}<button class="btn ghost sm" data-go="no">Cancelar</button></div></div>`;
+    list.scrollTop = list.scrollHeight;
+    $$('[data-go]', card).forEach(b => b.onclick = async () => {
+      if (b.dataset.go === 'no') { card.remove(); q.value = `@${name} ${text}`; return; }
+      b.disabled = true;
+      try {
+        await api('/api/messages', { body: { to: name, original: text, text: b.dataset.go === 'ai' ? pv.text : text } });
+        Sound.play('save'); toast(`${ic('heart')} Recado enviado para ${esc(pv.to.name)}`);
+        card.remove(); await loadRecados();
+      } catch (e) { oops(e); b.disabled = false; }
+    });
+  }
+  async function loadRecados() {
+    try { recados = (await api('/api/messages')).items; } catch { recados = []; }
+    $('#aiBadge')?.classList.add('hide');
+    paint();
+  }
+  await loadRecados();
+  if (matchMedia('(min-width: 700px)').matches) q.focus();
+}
+// bolinha no ícone da IA quando chegou recado
+async function checkRecados() {
+  try { const { n } = await api('/api/messages/unread'); $('#aiBadge')?.classList.toggle('hide', !n); } catch { /* sem bolinha */ }
+}
+
+// ---------- Gráficos ----------
+// Cores das caixinhas (validadas para daltonismo e contraste): Essencial azul, Guardar verde, Viver mostarda, extras lilás.
+const BOX_COLOR = { essencial: '#3B82C4', guardar: '#2F9C77', viver: '#B8862A' };
+const boxColor = (box) => BOX_COLOR[box] || ((S.family.extras || []).some(x => x.k === box) ? '#7B68D9' : BOX_COLOR.essencial);
+const boxName = (box) => boxList().find(b => b[0] === box)?.[1].n || 'Essencial';
+const kfmt = (v) => v >= 1000 ? `${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : Math.round(v).toLocaleString('pt-BR');
+
+function tipLayer() {
+  let t = $('#chartTip');
+  if (!t) { t = document.createElement('div'); t.id = 'chartTip'; t.className = 'chart-tip hide'; document.body.append(t); }
+  return t;
+}
+// mostra a dica perto do dedo/mouse; some ao sair
+function bindTip(root, sel, html) {
+  const tip = tipLayer();
+  const show = (el, x, y) => {
+    tip.innerHTML = html(el); tip.classList.remove('hide');
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px'; tip.style.top = Math.max(8, y - h - 14) + 'px';
+  };
+  $$(sel, root).forEach(el => {
+    el.onpointerenter = el.onpointermove = (e) => { if (e.pointerType === 'mouse') show(el, e.clientX, e.clientY); };
+    el.onpointerleave = () => tip.classList.add('hide');
+    el.onclick = (e) => { show(el, e.clientX, e.clientY); clearTimeout(tip._t); tip._t = setTimeout(() => tip.classList.add('hide'), 2500); };
+  });
+}
+
+async function renderCharts(host) {
+  host.innerHTML = `<div class="card chart"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span> Montando os gráficos…</div></div>`;
+  let d; try { d = await api('/api/stats?ym=' + S.ym); } catch (e) { host.innerHTML = ''; return; }
+  const mName = MONTHS_L[+d.ym.slice(5) - 1], total = d.cats.reduce((a, c) => a + c.v, 0);
+  const prev = d.months[d.months.length - 2], cur = d.months[d.months.length - 1];
+  const diff = prev?.saiu ? Math.round((cur.saiu - prev.saiu) / prev.saiu * 100) : null;
+
+
+  // 1) Para onde foi o dinheiro: barras deitadas, da maior para a menor, cor = caixinha
+  const cats = d.cats.slice(0, 8), rest = d.cats.slice(8);
+  if (rest.length) cats.push({ id: 0, name: `Outras ${rest.length}`, emoji: 'h:Tag01', box: null, v: rest.reduce((a, c) => a + c.v, 0), n: rest.reduce((a, c) => a + c.n, 0), other: true });
+  const max = Math.max(...cats.map(c => c.v), 1), boxes = [...new Set(cats.filter(c => !c.other).map(c => c.box || 'essencial'))];
+  const where = !d.cats.length ? `<div class="empty" style="padding:18px 0"><b>Nada saiu em ${mName} ainda</b></div>` : `
+    <div class="legend">${boxes.map(b => `<span><i style="background:${boxColor(b)}"></i>${esc(boxName(b))}</span>`).join('')}</div>
+    <div class="hbars">${cats.map((c, i) => `<div class="hbar" data-i="${i}">
+      <span class="ti tn-${c.other ? 'conta' : tone(c.box, 'out')}">${emo(c.emoji || 'h:Tag01')}</span>
+      <div class="hb-m"><div class="hb-t"><b>${esc(c.name)}</b><span class="num">${brl(c.v)}</span></div>
+        <div class="hb-track"><i style="width:${Math.max(2, c.v / max * 100)}%;background:${c.other ? '#A19BB5' : boxColor(c.box || 'essencial')}"></i></div></div></div>`).join('')}</div>`;
+
+  // 2) Entrou e saiu nos últimos 6 meses: colunas lado a lado (Saiu com listras, além da cor)
+  const W = 320, H = 150, top = 12, bot = 22, mx = Math.max(...d.months.flatMap(m => [m.entrou, m.saiu]), 1);
+  const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(mx))); return Math.ceil(mx / p) * p; })();
+  const y = (v) => top + (H - top - bot) * (1 - v / nice), gw = W / 6, bw = Math.min(16, gw / 2 - 6);
+  const grid = [0, .5, 1].map(f => `<line x1="0" x2="${W}" y1="${y(nice * f)}" y2="${y(nice * f)}" class="gl"/>${f ? `<text x="0" y="${y(nice * f) - 3}" class="gt">${kfmt(nice * f)}</text>` : ''}`).join('');
+  const bar = (x, v, fill) => {
+    const h = Math.max(0, y(0) - y(v)); if (h < .5) return ''; const r = Math.min(4, h, bw / 2);
+    return `<path d="M${x},${y(0)} v${-(h - r)} q0,${-r} ${r},${-r} h${bw - 2 * r} q${r},0 ${r},${r} v${h - r} z" fill="${fill}"/>`;
+  };
+  const cols = d.months.map((m, i) => {
+    const cx = gw * i + gw / 2, on = m.ym === d.ym;
+    return `<g class="col ${on ? 'on' : ''}" data-i="${i}"><rect x="${gw * i}" y="0" width="${gw}" height="${H}" fill="transparent"/>
+      ${bar(cx - bw - 1, m.entrou, '#2F9C77')}${bar(cx + 1, m.saiu, 'url(#hatch)')}
+      <text x="${cx}" y="${H - 6}" class="mt">${MONTHS[+m.ym.slice(5) - 1]}</text></g>`;
+  }).join('');
+  const flow = `<div class="legend"><span><i style="background:#2F9C77"></i>Entrou</span><span><i class="hatch"></i>Saiu</span></div>
+    <svg viewBox="0 0 ${W} ${H}" class="cols" role="img" aria-label="Entrou e saiu por mês, últimos 6 meses">
+      <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#D2654F"/><line x1="0" y1="0" x2="0" y2="6" stroke="#fff" stroke-width="1.6" stroke-opacity=".45"/></pattern></defs>
+      ${grid}${cols}</svg>
+    <details class="tbl"><summary>ver em tabela</summary><table><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Sobrou</th></tr>
+      ${d.months.map(m => `<tr><td>${MONTHS[+m.ym.slice(5) - 1]}/${m.ym.slice(2, 4)}</td><td>${brl(m.entrou)}</td><td>${brl(m.saiu)}</td><td>${brl(m.entrou - m.saiu)}</td></tr>`).join('')}</table></details>`;
+
+  host.innerHTML = `
+    <div class="card chart"><h3>Para onde foi o dinheiro em ${mName}</h3>
+      <p class="chart-s">Saiu <b>${brl(total)}</b>${diff !== null && isFinite(diff) && diff ? ` · ${diff > 0 ? `${diff}% a mais` : `${-diff}% a menos`} que em ${MONTHS_L[+prev.ym.slice(5) - 1]}` : ''}</p>
+      ${where}</div>
+    <div class="card chart"><h3>Entrou e saiu nos últimos 6 meses</h3>${flow}</div>`;
+  bindTip(host, '.hbar', (el) => { const c = cats[+el.dataset.i]; return `<b>${esc(c.name)}</b>${brl(c.v)} · ${Math.round(c.v / total * 100)}% do que saiu<br><small>${c.n} ${c.n === 1 ? 'lançamento' : 'lançamentos'}${c.box ? ' · caixinha ' + esc(boxName(c.box)) : ''}</small>`; });
+  bindTip(host, '.col', (el) => { const m = d.months[+el.dataset.i]; return `<b>${MONTHS_L[+m.ym.slice(5) - 1]} de ${m.ym.slice(0, 4)}</b>Entrou ${brl(m.entrou)}<br>Saiu ${brl(m.saiu)}<br><small>Sobrou ${brl(m.entrou - m.saiu)}</small>`; });
+}

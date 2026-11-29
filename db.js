@@ -51,6 +51,11 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, endpoint VARCHAR(600) NOT NULL,
   p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, UNIQUE KEY u (endpoint(255)), INDEX(member_id))`,
 `CREATE TABLE IF NOT EXISTS settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL)`,
+// Recados do casal pela IA: "original" só quem escreveu vê; "text" é o que chega para o outro (no jeito dele)
+`CREATE TABLE IF NOT EXISTS messages (
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, from_member INT NOT NULL, to_member INT NOT NULL,
+  original TEXT NOT NULL, text TEXT NOT NULL, seen TINYINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id), INDEX(to_member, seen))`,
 // Fatura do cartão: agrupa as compras (cada uma continua sendo um lançamento com sua categoria)
 `CREATE TABLE IF NOT EXISTS bills (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, account_id INT NULL, name VARCHAR(80) NOT NULL,
