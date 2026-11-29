@@ -63,6 +63,7 @@ const COLUMNS = [
   ['families', 'extras', 'TEXT NULL'],
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
   ['txs', 'ext_id', 'VARCHAR(64) NULL'],
+  ['txs', 'open_end', 'TINYINT NOT NULL DEFAULT 0'], // "todo mês, sem data para acabar": o servidor vai criando os próximos meses
   ['txs', 'viver_part', 'DECIMAL(12,2) NULL'], // parte de uma compra de mercado que conta na caixinha Viver (mimos + conveniência escolhida)
   ['receipts', 'conv', 'VARCHAR(10) NULL'], // como a conveniência dessa nota conta: essencial | meio | viver
   ['members', 'reset_hash', 'VARCHAR(100) NULL'], // código de nova senha (guardado só o hash)

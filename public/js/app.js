@@ -338,7 +338,7 @@ function txRow(t, i = 0) {
   return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
     <span class="tick">${ic('check')}</span><div class="emo tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
     <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
-      ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
+      ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : t.open_end ? `<span class="tag">${ic('repeat')} todo mês</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
 }
 function bindRows(root) {
@@ -473,32 +473,56 @@ function dropSel(host, { items, value = null, placeholder = 'Escolher', onChange
 }
 
 // ---------- Lançar / editar ----------
+// Conta que já vem marcada: a do último lançamento registrado; senão a última usada neste aparelho; senão a mais usada
+function defaultAccount() {
+  const ok = (id) => S.accounts.some(a => a.id === id);
+  const txs = (S.data?.txs || []).filter(x => x.account_id);
+  const last = txs.reduce((a, x) => (!a || x.id > a.id ? x : a), null)?.account_id;
+  const cnt = {}; txs.forEach(x => { cnt[x.account_id] = (cnt[x.account_id] || 0) + 1; });
+  const most = +Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return [last, +localStorage.getItem('mt-last-acc'), most].find(ok) || S.accounts[0]?.id || null;
+}
+// Rascunho: se fechar sem querer, o que já foi preenchido volta na próxima vez (vale por 12 horas)
+const DRAFT = 'mt-draft';
+const readDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT)); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch { return null; } };
+
 function txForm(t = null, preset = {}) {
-  const f = {
+  const receipt = preset.receipt || null;
+  const isNew = !t && !Object.keys(preset).length, draft = isNew ? readDraft() : null;
+  const f = Object.assign({
     type: t?.type || preset.type || 'out', cents: Math.round((t?.amount || preset.amount || 0) * 100),
     date: t?.date || preset.date || todayStr(), category_id: t?.category_id || preset.category_id || null,
-    account_id: t?.account_id || S.accounts[0]?.id || null, paid: t ? !!t.paid : true,
-    description: t?.description || preset.description || '', repeat: 'once', n: 12,
-  };
-  const receipt = preset.receipt || null;
+    account_id: t?.account_id || defaultAccount(), paid: t ? !!t.paid : true,
+    description: t?.description || preset.description || '', repeat: 'once', n: 12, per: 'parcela', open: false,
+  }, draft?.f || {});
+  if (!S.accounts.some(a => a.id === f.account_id)) f.account_id = defaultAccount();
   // Formulário compacto: valor, o que foi (sugere a categoria), categoria e conta em listas com busca.
+  let saved = false;
+  const snap = () => ({ ...f, description: $('#desc', el)?.value ?? f.description, n: +$('#n', el)?.value || f.n });
   const { el, close } = sheet(`<div class="txf"><h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
+    ${draft ? `<div class="draft-note">${ic('clock')} <span class="grow">Continuando de onde parou</span><button id="drX">Começar do zero</button></div>` : ''}
     <div class="seg ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button></div>
     <div class="amount ${f.type}" id="amt"><small id="amtT" class="hide">valor de cada parcela</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <input id="desc" class="desc" maxlength="120" placeholder="O que foi? Ex.: Feira do sábado" aria-label="O que foi?" value="${esc(f.description)}">
     <div class="frow-t"><span>Categoria</span><small id="sugT"></small></div>
     <div id="cats"></div>
-    <div class="frow"><label>Quando</label><div class="chips" id="dates"></div></div>
+    <div class="chips dates-c" id="dates"></div>
     <div id="accs"></div>
     ${t ? '' : `<div class="chips frow-c" id="rep">
-      <button class="chip on" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div>
-      <div id="repN" class="rep-box hide"><div class="rep-n"><input id="n" type="number" min="2" max="60" value="12" aria-label="Quantidade"><span id="repL"></span></div>
-        <div class="seg2 hide" id="per"><button data-p="parcela" class="on">Valor de cada parcela</button><button data-p="total">Valor total</button></div>
-        <div class="rep-t" id="repT"></div></div>`}
+      <button class="chip" data-r="once">Uma vez</button><button class="chip" data-r="monthly">${ic('repeat')} Todo mês</button><button class="chip" data-r="install">${ic('calendar')} Parcelado</button></div>
+      <div id="repN" class="rep-box hide"><div class="rep-line"><input id="n" type="number" min="0" max="60" value="${f.n}" aria-label="Quantidade"><span id="repT"></span></div>
+        <div class="rep-opt" id="repO"></div></div>`}
     <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
     ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
     <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
-    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota da galeria</button><button id="impX">${ic('download')} Extrato do banco</button></div>`}</div></div>`);
+    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota da galeria</button><button id="impX">${ic('download')} Extrato do banco</button></div>`}</div></div>`,
+  { onClose: () => { // fechou sem lançar: guarda o que já tinha preenchido
+    if (!isNew || saved) return;
+    const s = snap();
+    if (s.cents || s.description.trim()) localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), f: s, manual }));
+    else localStorage.removeItem(DRAFT);
+  } });
+  $('#drX', el)?.addEventListener('click', () => { localStorage.removeItem(DRAFT); saved = true; close(); setTimeout(() => txForm(), 260); });
   const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); };
   const paint = () => {
     $('#seg', el).className = `seg ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
@@ -516,7 +540,7 @@ function txForm(t = null, preset = {}) {
     $('#dpick', el).onchange = (e) => { if (e.target.value) { f.date = e.target.value; paintDates(); } };
   };
   // categoria escolhida à mão não é trocada pela sugestão
-  let manual = !!f.category_id, sugTimer;
+  let manual = draft ? !!draft.manual : !!f.category_id, sugTimer;
   const sugT = (txt) => { $('#sugT', el).innerHTML = txt ? `${ic('spark')} ${txt}` : ''; };
   const catDD = dropSel($('#cats', el), { items: catItems([f.type]), value: f.category_id, placeholder: 'Escolher categoria',
     onChange: (id) => { f.category_id = id; manual = true; sugT(''); } });
@@ -541,36 +565,47 @@ function txForm(t = null, preset = {}) {
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
-  // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total
-  f.per = 'parcela';
-  const total = () => f.repeat === 'install' && f.per === 'parcela' ? f.cents * (+$('#n', el)?.value || 2) : f.cents;
+  // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total.
+  // Todo mês: escolhe quantos meses, ou "sem data para acabar" (0 também vale como sem fim).
+  const nVal = () => Math.max(2, +$('#n', el)?.value || 2);
+  const total = () => f.repeat === 'install' && f.per === 'parcela' ? f.cents * nVal() : f.cents;
   function repT() {
     if (!$('#repT', el)) return;
-    const n = Math.max(2, +$('#n', el).value || 2), inst = f.repeat === 'install';
-    $('#repL', el).textContent = inst ? 'parcelas' : `meses (${MONTHS[(+f.date.slice(5, 7) - 1)]} até ${MONTHS[(+f.date.slice(5, 7) - 2 + n) % 12]})`;
-    $('#per', el).classList.toggle('hide', !inst);
-    $('#amtT', el).classList.toggle('hide', !(inst && f.per === 'parcela'));
-    $('#repT', el).innerHTML = !inst ? '' : f.per === 'parcela'
-      ? `${n}x de ${brl(f.cents / 100)} = <b>${brl(total() / 100)}</b> no total` : `${n}x de <b>${brl(f.cents / 100 / n)}</b>`;
-  }
-  $$('#per button', el).forEach(b => b.onclick = () => { f.per = b.dataset.p; Sound.play('tap'); $$('#per button', el).forEach(x => x.classList.toggle('on', x === b)); repT(); });
-  $$('#rep .chip', el).forEach(b => b.onclick = () => {
-    f.repeat = b.dataset.r; Sound.play('tap');
-    $$('#rep .chip', el).forEach(x => x.classList.toggle('on', x === b));
+    const inst = f.repeat === 'install', n = nVal(), m0 = +f.date.slice(5, 7) - 1;
+    $$('#rep .chip', el).forEach(x => x.classList.toggle('on', x.dataset.r === f.repeat));
     $('#repN', el).classList.toggle('hide', f.repeat === 'once');
+    $('#amtT', el).classList.toggle('hide', !(inst && f.per === 'parcela'));
+    $('#n', el).classList.toggle('hide', !inst && f.open);
+    if (inst) {
+      $('#repT', el).innerHTML = f.per === 'parcela'
+        ? `x de ${brl(f.cents / 100)} = <b>${brl(total() / 100)}</b>` : `x de <b>${brl(f.cents / 100 / n)}</b> · total ${brl(f.cents / 100)}`;
+      $('#repO', el).innerHTML = `<button id="perB">${f.per === 'parcela' ? 'Digitei o valor total' : 'Digitei o valor de cada parcela'}</button>`;
+      $('#perB', el).onclick = () => { f.per = f.per === 'parcela' ? 'total' : 'parcela'; Sound.play('tap'); repT(); };
+    } else {
+      $('#repT', el).innerHTML = f.open ? `<b>Todo mês, sem data para acabar</b>` : `meses · ${MONTHS[m0]} até ${MONTHS[(m0 + n - 1) % 12]}`;
+      $('#repO', el).innerHTML = `<button id="openB">${f.open ? 'Escolher quantos meses' : 'Sem data para acabar'}</button>`;
+      $('#openB', el).onclick = () => { f.open = !f.open; if (!f.open && !(+$('#n', el).value)) $('#n', el).value = 12; Sound.play('tap'); repT(); };
+    }
+  }
+  $$('#rep .chip', el).forEach(b => b.onclick = () => {
+    if (f.repeat === b.dataset.r) return;
+    f.repeat = b.dataset.r; f.open = false; Sound.play('tap');
     $('#n', el).value = f.repeat === 'install' ? 3 : 12; repT();
   });
-  $('#n', el)?.addEventListener('input', repT);
-  fmt(); paint(); paintDates();
-  if (!t && !preset.amount) setTimeout(() => val.focus(), 350);
+  $('#n', el)?.addEventListener('input', (e) => { if (f.repeat === 'monthly' && e.target.value === '0') f.open = true; repT(); });
+  fmt(); paint(); paintDates(); repT();
+  if (draft && f.category_id && !manual) sugT('sugerida');
+  if (!t && !preset.amount && !f.cents) setTimeout(() => val.focus(), 350);
 
   $('#save', el).onclick = async (e) => {
     if (!f.cents) { val.focus(); toast('💭 Qual foi o valor?'); return; }
     const btn = e.currentTarget; btn.disabled = true;
     const body = { type: f.type, amount: total() / 100, date: f.date, category_id: f.category_id, account_id: f.account_id, paid: f.paid,
-      description: $('#desc', el).value, repeat: { mode: f.repeat, n: +$('#n', el)?.value }, receipt, scope };
+      description: $('#desc', el).value, repeat: { mode: f.repeat, n: nVal(), open: f.repeat === 'monthly' && f.open }, receipt, scope };
     try {
       const r = await api(t ? `/api/tx/${t.id}` : '/api/tx', { method: t ? 'PUT' : 'POST', body });
+      saved = true; if (isNew) localStorage.removeItem(DRAFT);
+      if (f.account_id) localStorage.setItem('mt-last-acc', f.account_id);
       const isPiggy = S.categories.find(c => c.id === f.category_id)?.box === 'guardar';
       Sound.play(isPiggy ? 'piggy' : f.type); vibrate(f.type === 'in' ? [10, 40, 10] : 14);
       coins(btn, isPiggy ? 'guardar' : f.type);
@@ -698,7 +733,7 @@ async function openTx(id, opts = {}) {
       <div><span>Data</span><b>${dayLabel(t.date)} · ${shortDate(t.date)}</b></div>
       <div><span>Categoria</span><b>${esc(t.cat || '—')}</b></div>
       <div><span>Conta</span><b>${esc(t.account || '—')}</b></div>
-      ${t.group_total ? `<div><span>Repetição</span><b>${t.group_idx} de ${t.group_total}</b></div>` : ''}
+      ${t.group_total ? `<div><span>Repetição</span><b>${t.group_idx} de ${t.group_total}</b></div>` : t.open_end ? `<div><span>Repetição</span><b>Todo mês, sem data para acabar</b></div>` : ''}
       <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
     </div>
     <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);

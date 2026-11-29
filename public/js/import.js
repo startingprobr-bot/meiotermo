@@ -144,16 +144,29 @@ function importSheet() {
 }
 
 // ---------- Quanto tem em cada conta hoje (começar do zero ou acertar o saldo) ----------
-const money2 = (v) => (Math.round(+v * 100) / 100).toFixed(2);
+// Digita só números, igual ao valor do lançamento: 1 → 0,01 · 150000 → 1.500,00. O botão "−" deixa negativo (cartão devendo).
 function initialSheet() {
+  const cents = {}, neg = {}; // valor sem sinal + se está negativo
+  S.accounts.forEach(a => { const c = Math.round((+a.balance || 0) * 100); cents[a.id] = Math.abs(c); neg[a.id] = c < 0; });
+  const show = (id) => (neg[id] ? '-' : '') + brl(cents[id] / 100).replace(/^R\$\s?/, '');
   const { el, close } = sheet(`<h2>Quanto tem em cada conta?${closeBtn}</h2>
-    <p class="page-s" style="margin-top:-6px">Coloque quanto tem <b>hoje</b> em cada conta (olhe no app do banco). O Tindin acerta o saldo sem mexer nos lançamentos. Cartão com fatura em aberto? Coloque com sinal de menos.</p>
+    <p class="page-s" style="margin-top:-6px">Coloque quanto tem <b>hoje</b> em cada conta (olhe no app do banco). O Tindin acerta o saldo sem mexer nos lançamentos. Cartão com fatura em aberto? Toque no <b>−</b> para ficar negativo.</p>
     ${S.accounts.map(a => `<div class="init-row"><span class="ti tn-conta">${emo(a.emoji)}</span><b>${esc(a.name)}</b>
-      <div class="init-v"><span>R$</span><input inputmode="decimal" data-a="${a.id}" value="${+a.balance ? money2(a.balance).replace('.', ',') : ''}" placeholder="0,00"></div></div>`).join('')}
+      <div class="init-v ${neg[a.id] ? 'neg' : ''}"><button type="button" class="sign" data-s="${a.id}" aria-label="Negativo">−</button><span>R$</span><input inputmode="numeric" autocomplete="off" data-a="${a.id}" value="${show(a.id)}"></div></div>`).join('')}
     <p class="hint" style="text-align:left">Faltou alguma conta? Crie em <b>Eu → Contas</b>.</p>
     <button class="btn" id="iniGo" style="margin-top:8px">Salvar saldos</button>`);
+  $$('[data-a]', el).forEach(i => {
+    const id = +i.dataset.a;
+    i.oninput = () => { if (!neg[id] && i.value.includes('-')) neg[id] = true; // teclado com "-" também deixa negativo
+      cents[id] = Math.min(+i.value.replace(/\D/g, '') || 0, 99999999999); i.value = show(id); i.parentElement.classList.toggle('neg', neg[id]); };
+    i.onfocus = () => setTimeout(() => i.setSelectionRange(i.value.length, i.value.length), 0);
+  });
+  $$('[data-s]', el).forEach(b => b.onclick = () => {
+    const id = +b.dataset.s; neg[id] = !neg[id]; Sound.play('tap');
+    b.parentElement.classList.toggle('neg', neg[id]); $(`[data-a="${id}"]`, el).value = show(id);
+  });
   $('#iniGo', el).onclick = async () => {
-    const accounts = $$('[data-a]', el).map(i => ({ id: +i.dataset.a, balance: brNum(i.value) || 0 }));
+    const accounts = S.accounts.map(a => ({ id: a.id, balance: (neg[a.id] ? -cents[a.id] : cents[a.id]) / 100 }));
     try {
       await api('/api/accounts/initial', { method: 'PUT', body: { accounts } });
       Object.assign(S, await api('/api/me'));

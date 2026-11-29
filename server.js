@@ -304,7 +304,7 @@ app.post('/api/import', auth, wrap(async (req, res) => {
 
 // ---- Mês: resumo, caixinhas e lançamentos ----
 const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.category_id,t.account_id,t.member_id,t.receipt_id,
-  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part
+  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part,t.open_end
   FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id`;
 
 // saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
@@ -347,6 +347,7 @@ async function monthData(fid, ym) {
 
 app.get('/api/month', auth, wrap(async (req, res) => {
   const ym = /^\d{4}-\d{2}$/.test(req.query.ym || '') ? req.query.ym : today().slice(0, 7);
+  await extendOpen(req.session.fid);
   const d = await monthData(req.session.fid, ym);
   const [txs] = await pool.query(`${TX_SELECT} WHERE t.family_id=? AND t.date BETWEEN ? AND ? ORDER BY t.date DESC, t.id DESC`, [req.session.fid, d.first, d.last]);
   res.json({ ym, summary: d.summary, boxes: d.boxes, txs, accounts: await accountsOf(req.session.fid) });
@@ -383,7 +384,9 @@ function addMonths(date, n) {
 app.post('/api/tx', auth, wrap(async (req, res) => {
   const m = await me(req), fid = m.family_id, t = await txInput(fid, req.body);
   const rep = req.body.repeat || {};
-  const n = rep.mode === 'monthly' ? Math.min(60, Math.max(2, +rep.n || 12)) : rep.mode === 'install' ? Math.min(60, Math.max(2, +rep.n || 2)) : 1;
+  // "todo mês" sem fim: cria 12 meses e o servidor vai acrescentando (extendOpen)
+  const open = rep.mode === 'monthly' && rep.open ? 1 : 0;
+  const n = open ? 12 : rep.mode === 'monthly' ? Math.min(60, Math.max(2, +rep.n || 12)) : rep.mode === 'install' ? Math.min(60, Math.max(2, +rep.n || 2)) : 1;
   const group = n > 1 ? crypto.randomBytes(6).toString('hex') : null;
   let receiptId = null;
   let viver = null;
@@ -399,9 +402,9 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
   let firstId;
   for (let i = 0; i < n; i++) {
     const amount = rep.mode === 'install' && i === n - 1 ? Math.round((t.amount - each * (n - 1)) * 100) / 100 : each;
-    const [r] = await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,group_total,receipt_id,viver_part)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [fid, m.id, t.type, addMonths(t.date, i), amount, t.description, t.category_id, t.account_id,
-      i === 0 ? t.paid : 0, group, group ? i + 1 : null, group ? n : null, i === 0 ? receiptId : null, i === 0 ? viver : null]);
+    const [r] = await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,group_total,receipt_id,viver_part,open_end)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [fid, m.id, t.type, addMonths(t.date, i), amount, t.description, t.category_id, t.account_id,
+      i === 0 ? t.paid : 0, group, group ? i + 1 : null, group && !open ? n : null, i === 0 ? receiptId : null, i === 0 ? viver : null, open]);
     if (i === 0) firstId = r.insertId;
   }
   const [[cat]] = await pool.query('SELECT emoji FROM categories WHERE id=?', [t.category_id || 0]);
@@ -410,6 +413,21 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
     .catch(console.error);
   res.json({ id: firstId });
 }));
+
+// Repetições sem fim: mantém sempre ~12 meses à frente, copiando o último da série
+async function extendOpen(fid) {
+  const horizon = addMonths(today(), 11);
+  const [groups] = await pool.query(`SELECT t.* FROM txs t JOIN (SELECT group_id, MAX(group_idx) mx FROM txs
+    WHERE family_id=? AND open_end=1 GROUP BY group_id) g ON g.group_id=t.group_id AND g.mx=t.group_idx WHERE t.date < ?`, [fid, horizon]);
+  for (const last of groups) {
+    const start = ymd(new Date(last.date));
+    for (let i = 1, d = addMonths(start, 1); d <= addMonths(horizon, 1) && i <= 24; d = addMonths(start, ++i))
+      await pool.query(`INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid,group_id,group_idx,open_end)
+        VALUES (?,?,?,?,?,?,?,?,0,?,?,1)`, [fid, last.member_id, last.type, d, last.amount, last.description, last.category_id, last.account_id, last.group_id, last.group_idx + i]);
+  }
+}
+// parar a série (apagou "esta e as próximas" ou apagou o último)
+const stopOpen = (groupIds) => groupIds.length ? pool.query('UPDATE txs SET open_end=0 WHERE group_id IN (?)', [groupIds]) : null;
 
 // Nota de mercado: mimos contam sempre no Viver; a conveniência conta conforme a escolha (nada, metade ou tudo)
 const CONV = { essencial: 0, meio: 0.5, viver: 1 };
@@ -465,11 +483,15 @@ app.post('/api/tx/bulk', auth, wrap(async (req, res) => {
   const fid = req.session.fid, { action, value } = req.body;
   const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Boolean).slice(0, 1000);
   if (!ids.length) throw bad('Escolha pelo menos um lançamento');
-  const [rows] = await pool.query('SELECT id,receipt_id FROM txs WHERE family_id=? AND id IN (?)', [fid, ids]);
+  const [rows] = await pool.query('SELECT id,receipt_id,group_id,group_idx FROM txs WHERE family_id=? AND id IN (?)', [fid, ids]);
   const own = rows.map(r => r.id);
   if (!own.length) throw bad('Lançamentos não encontrados');
   let n = own.length;
   if (action === 'delete') {
+    // apagou o último de uma série "sem fim": a série para (senão o servidor recriaria)
+    const gids = [...new Set(rows.map(r => r.group_id).filter(Boolean))];
+    const [mx] = gids.length ? await pool.query('SELECT group_id, MAX(group_idx) mx FROM txs WHERE group_id IN (?) GROUP BY group_id', [gids]) : [[]];
+    await stopOpen(mx.filter(g => rows.some(r => r.group_id === g.group_id && r.group_idx === g.mx)).map(g => g.group_id));
     await pool.query('DELETE FROM txs WHERE id IN (?)', [own]);
     await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [own]);
     const rec = rows.map(r => r.receipt_id).filter(Boolean);
@@ -497,6 +519,10 @@ app.delete('/api/tx/:id', auth, wrap(async (req, res) => {
   const t = await ownTx(req);
   const ids = req.query.scope === 'next' && t.group_id
     ? (await pool.query('SELECT id FROM txs WHERE group_id=? AND group_idx>=?', [t.group_id, t.group_idx]))[0].map(r => r.id) : [t.id];
+  if (t.group_id && (ids.length > 1 || t.open_end)) { // "esta e as próximas" (ou o último): série sem fim para
+    const [[g]] = await pool.query('SELECT MAX(group_idx) mx FROM txs WHERE group_id=?', [t.group_id]);
+    if (ids.length > 1 || g.mx === t.group_idx) await stopOpen([t.group_id]);
+  }
   await pool.query('DELETE FROM txs WHERE id IN (?)', [ids]);
   await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [ids]);
   if (t.receipt_id) await pool.query('DELETE FROM receipts WHERE id=?', [t.receipt_id]);
