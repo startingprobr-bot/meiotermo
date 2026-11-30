@@ -103,6 +103,44 @@ const Q = [
 ];
 
 Q.forEach(s => Object.assign(s, HELP[s.k] || {}));
+
+// ---------- Meu perfil Tindin: o que o briefing diz sobre você e como a IA usa ----------
+const kv = (rows) => rows.map(([k, v]) => `<div class="pf-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+async function profileSheet() {
+  let p; try { p = await api('/api/brief/profile'); } catch (e) { return oops(e); }
+  if (!p.patterns.length && !p.talk.length) { toast('Responda o briefing primeiro: Eu → Meu jeito e preferências.'); return briefSheet(); }
+  const pname = partner()?.name || 'seu par';
+  const { el, close } = sheet(`<div class="pf"><h2><span>${ic('sparkle')} Meu perfil Tindin</span>${closeBtn}</h2>
+    ${p.summary ? `<p class="pf-sum">${esc(p.summary)}</p>` : ''}
+    ${p.patterns.length ? `<div class="card pf-card"><h4>Seu jeito com dinheiro</h4>${p.patterns.map(x => `<div class="pf-pat ${x.score >= 4 ? 'strong' : ''}">
+      <div class="pf-pat-h"><b>${esc(x.title)}</b><span>${x.score >= 4 ? 'forte' : x.score >= 3 ? 'às vezes' : 'pouco'}</span></div>
+      <div class="bar"><i style="width:${x.score / 5 * 100}%"></i></div>${x.score >= 3 ? `<small>${esc(x.text)}</small>` : ''}</div>`).join('')}</div>` : ''}
+    ${p.talk.length ? `<div class="card pf-card"><h4>Como falar com você</h4>${kv(p.talk)}
+      <button class="switch sm ${p.shared ? 'on' : ''}" id="pfShare"><div>Mostrar isto para ${esc(pname)}<small>${esc(pname)} vê só esta parte, para saber o melhor jeito de conversar com você</small></div><i></i></button></div>` : ''}
+    ${p.habits.length ? `<div class="card pf-card"><h4>Seus hábitos</h4>${kv(p.habits)}</div>` : ''}
+    ${p.story.length ? `<div class="card pf-card"><h4>Sua história e sonhos</h4>${kv(p.story)}</div>` : ''}
+    <div class="card pf-card pf-use"><h4>${ic('ai')} O que o Tindin faz com isso</h4>
+      <ul><li>Escreve os <b>conselhos</b> de cada lançamento do seu jeito.</li>
+      <li>Quando ${esc(pname)} te manda um <b>recado</b>, a IA reescreve no jeito que você recebe melhor.</li>
+      <li>Responde a <b>conversa</b> e o <b>recado da semana</b> pensando no seu perfil.</li>
+      <li>Escolhe as <b>dicas</b> pelos seus gatilhos e sonhos.</li></ul>
+      <small>Suas respostas são só suas. ${esc(pname)} só vê "como falar com você" se você ligar a opção acima.</small></div>
+    <button class="btn ghost" id="pfEdit">${ic('edit')} Revisar respostas</button></div>`);
+  $('#pfShare', el)?.addEventListener('click', async (e) => {
+    const on = !e.currentTarget.classList.contains('on');
+    try { await api('/api/brief/share', { method: 'PUT', body: { share: on } }); e.currentTarget.classList.toggle('on', on); Sound.play('tap');
+      toast(on ? `${ic('heart')} ${esc(pname)} já pode ver como falar com você` : 'Pronto, só você vê'); } catch (err) { oops(err); }
+  });
+  $('#pfEdit', el).onclick = () => { close(); setTimeout(() => briefSheet(-1), 250); };
+}
+// O que o par compartilhou: "como falar com a Carol"
+async function partnerTalkSheet() {
+  let p; try { p = await api('/api/brief/partner'); } catch (e) { return oops(e); }
+  if (!p.shared) return toast(`${esc(p.name || 'Seu par')} ainda não compartilhou isso. Cada um escolhe no próprio perfil.`);
+  sheet(`<div class="pf"><h2><span>${ic('heart')} Como falar com ${esc(p.name)}</span>${closeBtn}</h2>
+    <p class="pf-sum">${esc(p.name)} contou no briefing o jeito que prefere conversar sobre dinheiro.</p>
+    <div class="card pf-card">${kv(p.talk)}</div></div>`);
+}
 async function briefSheet(startAt) {
   let data; try { data = await api('/api/brief'); } catch (e) { return oops(e); }
   const ans = data.answers || {}, couple = data.couple || {};
@@ -211,8 +249,9 @@ async function briefSheet(startAt) {
     body.innerHTML = `<div class="bf-done"><span class="big-ic">${ic('heart')}</span><b>Obrigado por contar!</b>
       <p>A partir de agora o Tindin fala do seu jeito: nos conselhos, na conversa e nos recados que ${esc(partner()?.name || 'seu par')} te manda.</p>
       <p class="bf-hint">Suas respostas são só suas. A IA recebe um resumo para saber como falar com você.</p>
-      <button class="btn" id="bfEnd">Pronto</button><button class="bf-later" id="bfRev">Revisar respostas</button></div>`;
+      <button class="btn" id="bfProf">${ic('sparkle')} Ver meu perfil</button><button class="btn ghost" id="bfEnd" style="margin-top:8px">Pronto</button><button class="bf-later" id="bfRev">Revisar respostas</button></div>`;
     Sound.play('piggy');
+    $('#bfProf', body).onclick = () => { close(); setTimeout(profileSheet, 250); };
     $('#bfEnd', body).onclick = () => { close(); if (S.tab === 'home') renderHome(); else if (S.tab === 'me') renderMe(); };
     $('#bfRev', body).onclick = () => { i = -1; paint(); };
   }

@@ -764,6 +764,76 @@ async function profileNote(memberId) {
   return { note: out.join('; '), sensitive, share: !!c?.share_sensitive };
 }
 
+// ---- "Meu perfil Tindin": o briefing em linguagem de gente (sem nada de ciclo/saúde) ----
+const PATTERNS = {
+  av: ['Evita o assunto', 'Falar de dinheiro pesa um pouco. Por isso o Tindin começa sempre pelo que já está seguro, sem alarme.'],
+  wo: ['Dinheiro como solução', 'Você tende a ver o dinheiro como resposta para muita coisa e a comprar para aliviar. O Tindin sugere trocas, nunca proibições.'],
+  st: ['Dinheiro e imagem', 'O que você tem pesa na forma como se sente. O Tindin nunca compara vocês com outras pessoas.'],
+  vi: ['Guardião', 'Você cuida e acompanha o dinheiro. O Tindin reconhece esse cuidado e lembra que aproveitar o combinado também faz parte.'],
+};
+const L = {
+  voz: { direto: 'Ir direto ao ponto', carinho: 'Começar com carinho, depois o assunto' },
+  forma: { numeros: 'Com números concretos', sentimentos: 'Falando do que sentimos e do que importa', ambos: 'Números com um toque de sentimento' },
+  ritmo: { agora: 'Resolver na hora', tempo: 'Ter um tempo para pensar antes de decidir' },
+  cuidado: { palavras: 'palavras de carinho', tempo: 'tempo junto', pratica: 'ajuda prática', presentes: 'pequenos presentes', toque: 'abraço e carinho' },
+  style: { poupador: 'Gosta de guardar', equilibrado: 'Busca equilíbrio', vivedor: 'Gosta de aproveitar' },
+  cerbasi: { poupador: 'Poupador(a)', gastador: 'Gastador(a)', descontrolado: 'Às vezes perde o controle', desligado: 'Desligado(a)', financista: 'Planejador(a)' },
+  ajuda_impulso: { lembrete: 'Quer um lembrete leve na hora', resumo: 'Prefere ver isso só no resumo da semana', nao: 'Prefere sem comentários sobre impulsos' },
+};
+function buildProfile(a, name) {
+  const list = (k) => (Array.isArray(a[k]) ? a[k] : []);
+  const score = (k) => ((+a[k + '1'] || 0) + (+a[k + '2'] || 0)) / 2;
+  const patterns = Object.entries(PATTERNS).map(([k, [t, d]]) => ({ k, title: t, text: d, score: score(k) }))
+    .filter(p => p.score > 0).sort((x, y) => y.score - x.score);
+  const strong = patterns.filter(p => p.score >= 4);
+  const talk = [ // a parte que dá para mostrar ao par
+    L.voz[a.voz] && ['Como começar', L.voz[a.voz]],
+    L.forma[a.forma] && ['Como explicar', L.forma[a.forma]],
+    L.ritmo[a.ritmo] && ['Para decidir', L.ritmo[a.ritmo]],
+    list('machuca').length && ['Evite', list('machuca').join(', ')],
+    list('ajuda').length && ['Ajuda muito', list('ajuda').join(', ')],
+    L.cuidado[a.cuidado] && ['Se sente cuidado(a) com', L.cuidado[a.cuidado]],
+    (a.hora || a.dia) && ['Melhor momento', [a.hora, a.dia].filter(Boolean).join(', ')],
+  ].filter(Boolean);
+  const habits = [
+    L.style[a.style] && ['No dia a dia', L.style[a.style]],
+    L.cerbasi[a.cerbasi] && ['Se identifica como', L.cerbasi[a.cerbasi]],
+    list('gatilhos').length && ['A vontade de comprar aparece com', list('gatilhos').join(', ')],
+    list('escorrega').length && ['Onde mais escorrega', list('escorrega').join(', ')],
+    list('segura').length && ['O que ajuda a segurar', list('segura').join(', ')],
+    L.ajuda_impulso[a.ajuda_impulso] && ['Ajuda com impulsos', L.ajuda_impulso[a.ajuda_impulso]],
+  ].filter(Boolean);
+  const story = [
+    a.casa && ['Na infância, o dinheiro', a.casa],
+    a.medo && ['Maior medo', a.medo],
+    a.sonho && ['Maior sonho', a.sonho],
+  ].filter(Boolean);
+  // frase-resumo
+  const head = strong.length ? `${name}: ${strong.map(p => p.title.toLowerCase()).join(' e ')}` : patterns[0] ? `O jeito mais forte de ${name}: ${patterns[0].title.toLowerCase()}` : '';
+  const summary = [head, L.voz[a.voz] && `prefere ${L.voz[a.voz].toLowerCase()}`, a.ritmo === 'tempo' && 'precisa de um tempinho para decidir'].filter(Boolean).join(', ');
+  return { summary: summary ? summary + '.' : '', patterns, talk, habits, story, answered: Object.keys(a).length };
+}
+app.get('/api/brief/profile', auth, wrap(async (req, res) => {
+  const m = await me(req), [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [m.id]);
+  const a = parseJSON(b?.answers);
+  res.json({ ...buildProfile(a, m.name), shared: a.share_talk === 'sim' });
+}));
+// mostrar ao par só o "como falar comigo" (escolha da própria pessoa)
+app.put('/api/brief/share', auth, wrap(async (req, res) => {
+  const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [req.session.mid]);
+  const a = { ...parseJSON(b?.answers), share_talk: req.body.share ? 'sim' : 'nao' };
+  await pool.query('INSERT INTO briefs (member_id,answers) VALUES (?,?) ON DUPLICATE KEY UPDATE answers=VALUES(answers)', [req.session.mid, JSON.stringify(a)]);
+  res.json({ ok: true });
+}));
+app.get('/api/brief/partner', auth, wrap(async (req, res) => {
+  const m = await me(req), p = await partnerOf(m);
+  if (!p) return res.json({ shared: false });
+  const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [p.id]);
+  const a = parseJSON(b?.answers);
+  if (a.share_talk !== 'sim') return res.json({ shared: false, name: p.name });
+  res.json({ shared: true, name: p.name, talk: buildProfile(a, p.name).talk }); // só a parte de conversa
+}));
+
 // ---- Nosso momento: em que etapa da jornada a família está (regras fixas, sem IA) ----
 // 0 começo · 1 Respirar · 2 Colchão · 3 Construindo · 4 Sonhos · 5 Fazer o dinheiro trabalhar
 const STAGES = ['Conhecendo vocês', 'Respirar', 'Colchão', 'Construindo', 'Sonhos', 'Fazer o dinheiro trabalhar'];
