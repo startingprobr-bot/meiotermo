@@ -110,35 +110,50 @@ async function renderMoment(host) {
       <div class="jr-track">${STAGE_SHORT.map((_, i) => `<i class="${mo.stage && i < mo.stage ? 'done' : ''} ${i === mo.stage - 1 ? 'cur' : ''}"></i>`).join('')}
         ${mo.stage ? `<b class="jr-dot" style="left:${Math.min(100, mo.pos / 5 * 100)}%"></b>` : ''}</div>
       <div class="jr-lbl">${STAGE_SHORT.map((n, i) => `<span class="${i === mo.stage - 1 ? 'on' : ''}">${n}</span>`).join('')}</div></div>`;
-  const cards = [];
-  if (mo.recado) cards.push(`<div class="tipc recado"><small>${ic('heart')} recado de ${esc(mo.recado.from)}</small><p>${esc(mo.recado.text)}</p><div class="tipc-b"><button data-go="chat">Responder</button></div></div>`);
-  if (mo.note) cards.push(`<div class="tipc note"><small>${ic('ai')} recado do Tindin</small><p>${esc(mo.note)}</p></div>`);
-  mo.tips.forEach((t, i) => cards.push(`<div class="tipc" data-t="${i}"><small>${esc(t.cat)}</small><b>${esc(t.title)}</b><p>${esc(t.text)}</p>
-    <div class="tipc-b"><button data-see="${i}">Ver como</button><button data-mark="feito" data-id="${esc(t.id)}">${ic('check')} Já fiz</button><button data-mark="nao" data-id="${esc(t.id)}">Não serve</button></div></div>`));
+  // página 2 do carrossel: só a etapa e a jornada (toque abre as metas)
   host.innerHTML = `<button class="card moment st${mo.stage}" id="moB">
       <div class="mo-h"><span class="mo-badge">${ic(STAGE_IC[mo.stage])} ${mo.stage ? `Etapa ${mo.stage} · ` : ''}${esc(mo.label)}</span><span class="mo-more">metas ${ic('right')}</span></div>
       <p class="mo-r">${esc(mo.reason)}</p>${bar}
-      ${mo.next ? `<p class="mo-next">Faltam <b class="num">${brl(mo.next.missing)}</b> para chegar em <b>${esc(mo.next.label)}</b></p>` : ''}</button>
-    ${cards.length ? `<div class="tip-strip">${cards.join('')}</div>` : ''}`;
+      ${mo.next ? `<p class="mo-next">Faltam <b class="num">${brl(mo.next.missing)}</b> para chegar em <b>${esc(mo.next.label)}</b></p>` : ''}</button>`;
   $('#moB', host).onclick = () => { Sound.play('tap'); goalsSheet(mo); };
-  $$('[data-see]', host).forEach(b => b.onclick = () => { Sound.play('tap'); tipSheet(mo.tips[+b.dataset.see]); });
-  $$('[data-go=chat]', host).forEach(b => b.onclick = () => { Sound.play('tap'); chatSheet(); });
-  $$('[data-mark]', host).forEach(b => b.onclick = async () => {
-    try {
-      await api(`/api/tips/${b.dataset.id}`, { body: { status: b.dataset.mark } });
-      Sound.play(b.dataset.mark === 'feito' ? 'save' : 'tap'); vibrate(8);
-      toast(b.dataset.mark === 'feito' ? `${ic('check')} Boa! Uma a menos` : 'Tudo bem, vou trazer outra');
-      renderMoment(host);
-    } catch (e) { oops(e); }
-  });
+  renderTipsSlide($('#tipsSlide'), mo, () => renderMoment(host));
 }
-// Passo a passo de uma dica
-function tipSheet(t) {
+// Página 3 do carrossel: recados e dicas em lista curta (no máximo 4 linhas). Tocar abre o passo a passo.
+function renderTipsSlide(box, mo, again) {
+  if (!box) return;
+  const rows = [];
+  if (mo.recado) rows.push(`<button class="tr-row recado" data-go="chat"><span class="tr-ic">${ic('heart')}</span><span class="grow"><small>recado de ${esc(mo.recado.from)}</small><b>${esc(mo.recado.text)}</b></span></button>`);
+  if (mo.note) rows.push(`<button class="tr-row note" data-go="note"><span class="tr-ic">${ic('ai')}</span><span class="grow"><small>recado do Tindin</small><b>${esc(mo.note)}</b></span></button>`);
+  const tipRow = (t, i) => `<button class="tr-row" data-see="${i}"><span class="tr-ic">${ic('bulb')}</span><span class="grow"><small>${esc(t.cat)}</small><b>${esc(t.title)}</b></span>${ic('right')}</button>`;
+  mo.tips.slice(0, Math.max(0, 3 - rows.length)).forEach((t, i) => rows.push(tipRow(t, i)));
+  box.innerHTML = `<div class="card tips-card"><div class="tc-h"><b>Recados e dicas</b>${mo.tips.length ? `<button id="tcAll">ver ${mo.tips.length > 1 ? `as ${mo.tips.length}` : ''} dicas</button>` : ''}</div>
+    ${rows.join('') || '<p class="tc-empty">Tudo em dia por aqui. Novas dicas aparecem conforme vocês lançam.</p>'}</div>`;
+  $('#tcAll', box)?.addEventListener('click', () => {
+    Sound.play('tap');
+    const { el, close } = sheet(`<h2><span>Dicas para agora</span>${closeBtn}</h2><div class="card tips-card">${mo.tips.map(tipRow).join('')}</div>`);
+    $$('[data-see]', el).forEach(b => b.onclick = () => { close(); setTimeout(() => tipSheet(mo.tips[+b.dataset.see], again), 250); });
+  });
+  $('#hcBadge')?.classList.toggle('hide', !mo.recado);
+  $$('[data-go=chat]', box).forEach(b => b.onclick = () => { Sound.play('tap'); chatSheet(); });
+  $$('[data-go=note]', box).forEach(b => b.onclick = () => { Sound.play('tap'); sheet(`<h2><span>${ic('ai')} Recado do Tindin</span>${closeBtn}</h2><p class="note-full">${esc(mo.note)}</p>`); });
+  $$('[data-see]', box).forEach(b => b.onclick = () => { Sound.play('tap'); tipSheet(mo.tips[+b.dataset.see], again); });
+}
+// Passo a passo de uma dica, com "Já fiz" e "Não serve" (some da lista e entra outra)
+function tipSheet(t, after) {
   const { el, close } = sheet(`<h2><span>${esc(t.title)}</span>${closeBtn}</h2><p class="page-s" style="margin-top:-6px">${esc(t.text)}</p>
     <ol class="tip-steps">${t.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
     ${t.link ? `<a class="btn" href="${esc(t.link)}" target="_blank" rel="noopener">${ic('right')} Abrir o site oficial</a>` : ''}
-    ${t.action === 'brief' ? `<button class="btn" id="tsBrief">${ic('sparkle')} Responder agora</button>` : ''}`);
+    ${t.action === 'brief' ? `<button class="btn" id="tsBrief">${ic('sparkle')} Responder agora</button>` : ''}
+    <div class="btns" style="margin-top:10px"><button class="btn ghost sm" data-mark="feito">${ic('check')} Já fiz</button><button class="btn ghost sm" data-mark="nao">Não serve para nós</button></div>`);
   $('#tsBrief', el)?.addEventListener('click', () => { close(); setTimeout(() => briefSheet(), 250); });
+  $$('[data-mark]', el).forEach(b => b.onclick = async () => {
+    try {
+      await api(`/api/tips/${t.id}`, { body: { status: b.dataset.mark } });
+      Sound.play(b.dataset.mark === 'feito' ? 'save' : 'tap'); vibrate(8); close();
+      toast(b.dataset.mark === 'feito' ? `${ic('check')} Boa! Uma a menos` : 'Tudo bem, vou trazer outra');
+      after?.();
+    } catch (e) { oops(e); }
+  });
 }
 // Metas com barras de progresso e o "por que esse número?"
 function goalsSheet(mo) {

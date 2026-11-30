@@ -259,18 +259,21 @@ function renderHome() {
   <div class="months" id="months">${monthChips()}</div>
   <div class="grid">
     <section class="side">
-      ${(S.me.brief || 0) < 10 ? `<button class="brief-card" id="briefC"><span class="ie">${ic('sparkle')}</span><span class="grow"><b>Me conta sobre você</b><small>Uns 8 minutos para a IA falar do seu jeito</small></span>${ic('right')}</button>` : ''}
       <button class="install hide" id="inst"><span class="ie">${ic('phone')}</span><span class="grow"><b>Instale no seu celular</b><small>Vira um ícone na tela, abre como app</small></span><span class="inst-x" id="instX" aria-label="Agora não">${ic('x')}</span></button>
-      <div class="hero">
-        <div class="lbl hero-lbl">Saldo atual<button class="eye" id="eyeB" aria-label="Esconder valores">${ic(localStorage.getItem('mt-hide-money') === '1' ? 'eyeOff' : 'eye')}</button></div>
-        <div class="big num" id="saldo">R$ 0,00</div>
-        <div class="acc-bal" id="accBal"></div>
-        <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
-      </div>
-      <div id="moment"></div>
-      <div class="flow">
-        <div class="card in"><div class="dot">${ic('in')}</div><div><small>Entrou</small><b class="num" id="entrou">R$ 0,00</b></div></div>
-        <div class="card out"><div class="dot">${ic('out')}</div><div><small>Saiu</small><b class="num" id="saiu">R$ 0,00</b></div></div>
+      <!-- Carrossel do topo: arraste para o lado. 1) resumo  2) nosso momento  3) recados e dicas -->
+      <div class="hero-car">
+        <div class="hc-track" id="hcTrack">
+          <div class="hero hc-slide">
+            <div class="lbl hero-lbl">Saldo atual<button class="eye" id="eyeB" aria-label="Esconder valores">${ic(localStorage.getItem('mt-hide-money') === '1' ? 'eyeOff' : 'eye')}</button></div>
+            <div class="big num" id="saldo">R$ 0,00</div>
+            <div class="acc-bal" id="accBal"></div>
+            <div class="mini-flow"><span class="in">${ic('in')} Entrou <b class="num" id="entrou">R$ 0,00</b></span><span class="out">${ic('out')} Saiu <b class="num" id="saiu">R$ 0,00</b></span></div>
+            <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
+          </div>
+          <div class="hc-slide" id="moment"><div class="card moment"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
+          <div class="hc-slide" id="tipsSlide"><div class="card tips-card"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
+        </div>
+        <div class="hc-dots" id="hcDots"><button class="on" aria-label="Resumo"></button><button aria-label="Nosso momento"></button><button aria-label="Recados e dicas"><i class="badge hide" id="hcBadge"></i></button></div>
       </div>
       <button class="pending hide" id="pend">${ic('clock')}<span class="grow" id="pendT"></span>${ic('right')}</button>
       <div class="section-t"><h3>Nosso acordo do mês</h3><button id="editBoxes">ajustar</button></div>
@@ -287,7 +290,11 @@ function renderHome() {
   $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
-  $('#briefC')?.addEventListener('click', () => { Sound.play('pop'); briefSheet(); });
+  // carrossel do topo: bolinhas acompanham o arraste e levam à página tocada
+  { const tr = $('#hcTrack'), dots = $$('#hcDots button');
+    const cur = () => Math.round(tr.scrollLeft / tr.clientWidth);
+    tr.addEventListener('scroll', () => { const i = cur(); dots.forEach((d, k) => d.classList.toggle('on', k === i)); }, { passive: true });
+    dots.forEach((d, k) => d.onclick = () => { Sound.play('tap'); tr.scrollTo({ left: k * tr.clientWidth, behavior: 'smooth' }); }); }
   // olhinho: esconde saldo, contas e entrou/saiu (o app lembra a escolha)
   $('#eyeB').onclick = (e) => {
     const hide = !document.body.classList.contains('hide-money');
