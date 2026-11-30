@@ -2,7 +2,48 @@
 // Base: crenças sobre dinheiro (Klontz), perfis do casal (Cerbasi), como conversar sem brigar (Gottman).
 // Cada resposta é salva na hora (dá para parar e continuar depois). Só a própria pessoa vê; a IA recebe um resumo.
 
-const SCALE = [[1, 'Nada'], [2, 'Pouco'], [3, 'Mais ou menos'], [4, 'Bastante'], [5, 'Totalmente']];
+// Escala para frases: quanto a frase combina com a pessoa
+const SCALE = [[1, 'Nada a ver comigo'], [2, 'Pouco'], [3, 'Às vezes'], [4, 'Bastante'], [5, 'Sou eu!']];
+// Perguntas mais claras + uma explicação/exemplo em letra miúda. As chaves (k) e os valores salvos não mudam.
+const HELP = {
+  av1: { q: 'Falar de dinheiro me deixa nervoso(a) ou com culpa.', ex: 'Ex.: quando alguém pergunta "quanto você gastou?", dá um aperto no peito ou vontade de mudar de assunto.' },
+  wo1: { q: 'Acho que, se a gente ganhasse mais, quase todos os nossos problemas iam acabar.', ex: 'Ex.: pensar "com mais R$ 2 mil por mês a gente não brigaria por nada".' },
+  st1: { q: 'O que eu tenho (celular, roupa, carro) mostra um pouco quem eu sou.', ex: 'Ex.: você se sente melhor consigo quando está com algo novo ou de marca, ou fica sem graça com algo mais simples.' },
+  vi1: { q: 'Fico em paz quando sei que tem dinheiro guardado.', ex: 'Ex.: ver a reserva crescendo te deixa mais tranquilo(a) do que comprar algo novo.' },
+  av2: { q: 'Quando o dinheiro aperta, prefiro nem olhar o saldo.', ex: 'Ex.: evitar abrir o app do banco no fim do mês para não ver o número.' },
+  wo2: { q: 'Comprar algo me dá um alívio rápido quando estou mal.', ex: 'Ex.: depois de um dia ruim, pedir um lanche ou comprar algo online "para se dar um presente".' },
+  st2: { q: 'Me incomoda parecer que a gente tem menos que os outros.', ex: 'Ex.: ficar chateado(a) por não poder ir no mesmo lugar ou ter o mesmo que amigos e família.' },
+  vi2: { q: 'Gosto de saber para onde vai cada real.', ex: 'Ex.: você anota os gastos ou confere o extrato com frequência.' },
+  style: { ex: 'Pense em como você age na maior parte do tempo, não no ideal.' },
+  cerbasi: { ex: 'Esses jeitos vêm do livro "Casais Inteligentes Enriquecem Juntos". Escolha o que mais parece com você hoje.' },
+  casa: { ex: 'Pense em como era na sua infância, na casa onde você cresceu.' },
+  quem_cuidava: { ex: 'Quem pagava as contas e decidia as compras.' },
+  lembranca: { ex: 'Pode ser boa ou ruim. Ex.: ganhar o primeiro dinheiro, ver os pais preocupados com conta, juntar para um brinquedo.' },
+  divida: { ex: 'Ex.: parcelas que tiram o sono, cartão atrasado, empréstimo ou nome sujo.' },
+  medo: { ex: 'Escolha o que mais te preocupa quando pensa em dinheiro.' },
+  sonho: { ex: 'Ex.: casa própria, carro, viagem, estudar, abrir um negócio.' },
+  gatilhos: { ex: 'Em que situações você costuma comprar sem ter planejado.' },
+  escorrega: { ex: 'Onde o dinheiro costuma ir embora sem você perceber.' },
+  arrepende: { ex: 'Ex.: comprar algo e depois pensar "não precisava".' },
+  segura: { ex: 'O que já funcionou para você não comprar na hora.' },
+  ajuda_impulso: { ex: 'O Tindin pode te lembrar com carinho, sem bronca.' },
+  voz: { ex: 'Ex.: "Gastamos R$ 300 a mais, vamos ajustar?" (direto) ou "Sei que a semana foi puxada… olha, passamos um pouco do combinado" (com carinho).' },
+  forma: { ex: 'Ex.: "Sobraram R$ 200" (números) ou "Estamos mais perto da viagem" (sentimento).' },
+  machuca: { ex: 'O que te deixa magoado(a) ou na defensiva numa conversa sobre dinheiro.' },
+  ajuda: { ex: 'O que deixa a conversa mais leve para você.' },
+  cuidado: { ex: 'O que faz você sentir que a outra pessoa se importa.' },
+  hora: { ex: 'Quando você está mais calmo(a) e com cabeça para conversar.' },
+  dia: { ex: 'Ex.: domingo de manhã com um café, ou uma noite de semana.' },
+  ritmo: { ex: 'Ex.: decidir na mesma conversa, ou pensar um dia e responder depois.' },
+  idade: { ex: 'Ajuda a IA a falar de objetivos que fazem sentido para a sua fase.' },
+  renda: { ex: 'Fixa: o mesmo valor todo mês. Varia: comissão, autônomo, bicos.' },
+  rotina: { ex: 'Ajuda a escolher o melhor momento para lembretes.' },
+  estresse: { ex: 'Como você tem se sentido nas últimas semanas, em geral.' },
+  momento: { ex: 'Coisas que mudam os gastos ou a cabeça agora.' },
+  c_juntam: { ex: 'Ex.: uma conta só para tudo, cada um paga suas coisas, ou uma parte vai para uma conta da casa.' },
+  c_contas: { ex: 'Quem paga e confere as contas de luz, água, aluguel…' },
+  c_encontro: { ex: 'Um momento curtinho para olhar o mês juntos, sem cobrança.' },
+};
 const BLOCKS = {
   dinheiro: ['Você e o dinheiro', 'Cada pessoa aprendeu a lidar com dinheiro de um jeito. Não tem certo nem errado.'],
   historia: ['Sua história', 'O jeito que a gente viu o dinheiro em casa costuma aparecer hoje.'],
@@ -60,6 +101,7 @@ const Q = [
   { b: 'casal', k: 'c_encontro', t: 'one', couple: true, q: 'Que tal um "encontro financeiro" curtinho para olhar o mês juntos?', o: [['semanal', 'Toda semana', '15 minutos, com um café'], ['mensal', 'Uma vez por mês'], ['nao', 'Agora não']] },
 ];
 
+Q.forEach(s => Object.assign(s, HELP[s.k] || {}));
 async function briefSheet(startAt) {
   let data; try { data = await api('/api/brief'); } catch (e) { return oops(e); }
   const ans = data.answers || {}, couple = data.couple || {};
@@ -91,7 +133,8 @@ async function briefSheet(startAt) {
     if (s.t === 'cycle') ui = cycleUI();
     body.innerHTML = `<div class="bf-top"><span>${esc(bt)}</span><span>${i + 1} de ${Q.length}</span></div><div class="prog"><i style="width:${pct}%"></i></div>
       ${first ? `<p class="bf-intro">${esc(bi)}</p>` : ''}
-      <h3 class="bf-q">${esc(s.q)}</h3>${s.t === 'many' ? '<p class="bf-hint">Pode marcar mais de um</p>' : ''}${ui}
+      ${s.t === 'scale' ? '<p class="bf-ask">Quanto essa frase combina com você?</p>' : ''}
+      <h3 class="bf-q">${esc(s.q)}</h3>${s.ex ? `<p class="bf-ex">${esc(s.ex)}</p>` : ''}${s.t === 'many' ? '<p class="bf-hint">Pode marcar mais de um</p>' : ''}${ui}
       <div class="bf-nav"><button id="bfBack" ${i === 0 ? 'disabled' : ''}>${ic('left')} Voltar</button><button id="bfSkip">Pular ${ic('right')}</button></div>
       <button class="bf-later" id="bfLater">Continuar depois</button>`;
     $$('.bf-scale [data-v], .bf-opts [data-v]', body).forEach(b => b.onclick = async () => {
