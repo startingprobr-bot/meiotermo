@@ -739,3 +739,10 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 .cy-consent input { width: 20px; height: 20px; flex: none; margin-top: 1px; }
 .sens { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; font-weight: 700; color: #9A6B10; background: var(--butter-l); padding: 6px 9px; border-radius: 10px; text-align: left; }
 .sens svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+
+/* olhinho: esconder valores */
+.hero-lbl { display: flex; align-items: center; gap: 6px; }
+.eye { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; color: var(--soft); background: rgba(255,255,255,.55); }
+.eye svg { width: 17px; height: 17px; }
+.hide-money .hero .num, .hide-money .flow .num, .hide-money #accBal .num { filter: blur(9px); user-select: none; transition: filter .25s; }
+.hero .num, .flow .num, #accBal .num { transition: filter .25s; }

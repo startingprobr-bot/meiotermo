@@ -262,7 +262,7 @@ function renderHome() {
       ${(S.me.brief || 0) < 10 ? `<button class="brief-card" id="briefC"><span class="ie">${ic('sparkle')}</span><span class="grow"><b>Me conta sobre você</b><small>Uns 8 minutos para a IA falar do seu jeito</small></span>${ic('right')}</button>` : ''}
       <button class="install hide" id="inst"><span class="ie">${ic('phone')}</span><span class="grow"><b>Instale no seu celular</b><small>Vira um ícone na tela, abre como app</small></span><span class="inst-x" id="instX" aria-label="Agora não">${ic('x')}</span></button>
       <div class="hero">
-        <div class="lbl">Saldo atual</div>
+        <div class="lbl hero-lbl">Saldo atual<button class="eye" id="eyeB" aria-label="Esconder valores">${ic(localStorage.getItem('mt-hide-money') === '1' ? 'eyeOff' : 'eye')}</button></div>
         <div class="big num" id="saldo">R$ 0,00</div>
         <div class="acc-bal" id="accBal"></div>
         <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
@@ -287,6 +287,14 @@ function renderHome() {
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
   $('#briefC')?.addEventListener('click', () => { Sound.play('pop'); briefSheet(); });
+  // olhinho: esconde saldo, contas e entrou/saiu (o app lembra a escolha)
+  $('#eyeB').onclick = (e) => {
+    const hide = !document.body.classList.contains('hide-money');
+    document.body.classList.toggle('hide-money', hide); localStorage.setItem('mt-hide-money', hide ? '1' : '0');
+    e.currentTarget.innerHTML = ic(hide ? 'eyeOff' : 'eye'); e.currentTarget.setAttribute('aria-label', hide ? 'Mostrar valores' : 'Esconder valores');
+    Sound.play('tap'); vibrate(6);
+  };
+  document.body.classList.toggle('hide-money', localStorage.getItem('mt-hide-money') === '1');
   checkRecados();
   $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
   $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
