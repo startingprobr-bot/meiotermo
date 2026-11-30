@@ -863,6 +863,18 @@ app.get('/api/moment', auth, wrap(async (req, res) => {
     WHERE g.to_member=? AND g.seen=0 ORDER BY g.id DESC LIMIT 1`, [m.id]);
   res.json({ ...mo, tips, note, recado: msg ? { from: msg.name, text: msg.text } : null });
 }));
+// Sininho: junta o que pede atenção (recados, contas vencidas, caixinha estourada, alerta da etapa, recado da semana)
+app.get('/api/inbox', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, mid = req.session.mid, ym = today().slice(0, 7);
+  const [[msg]] = await pool.query(`SELECT COUNT(*) n, MAX(mm.name) name FROM messages g JOIN members mm ON mm.id=g.from_member WHERE g.to_member=? AND g.seen=0`, [mid]);
+  const d = await monthData(fid, ym), mo = await momentOf(fid);
+  const over = Object.entries(d.boxes).filter(([k, b]) => k !== 'guardar' && b.goal > 0 && b.left < 0).map(([k, b]) => ({ k, name: b.name || null, left: b.left }));
+  const [[note]] = await pool.query('SELECT text FROM weekly_notes WHERE member_id=? AND week=?', [mid, weekKey()]);
+  const [news] = await pool.query(`SELECT n.id,n.text,n.tx_id,n.created_at,m.emoji,m.color FROM notices n JOIN members m ON m.id=n.from_member
+    WHERE n.to_member=? AND n.created_at >= NOW() - INTERVAL 3 DAY ORDER BY n.id DESC LIMIT 6`, [mid]);
+  res.json({ recados: { n: +msg.n, from: msg.name }, pendentes: +d.summary.pendentes, over, stage: mo.stage, reason: mo.reason,
+    note: note?.text || null, week: weekKey(), news });
+}));
 app.post('/api/tips/:id', auth, wrap(async (req, res) => {
   const id = String(req.params.id).slice(0, 40), status = req.body.status === 'nao' ? 'nao' : 'feito';
   if (!TIPS.some(t => t.id === id)) throw bad('Dica não encontrada', 404);

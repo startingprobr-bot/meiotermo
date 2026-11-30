@@ -250,8 +250,9 @@ function renderHome() {
   const greet = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
   $('#main').innerHTML = `
   <header class="top">
-    <div class="couple">${S.members.map(p => `<div class="avatar" style="background:${p.color}" title="${esc(p.name)}">${esc(p.emoji)}</div>`).join('')}</div>
-    <div class="hello grow"><b>${greet}, ${esc(S.me.name)}</b><span>${esc(S.family.name)}</span></div>
+    <button class="me-chip" id="meChip" aria-label="Meu perfil"><div class="avatar" style="background:${S.me.color}">${esc(S.me.emoji)}</div><small>${esc(S.family.name)}</small></button>
+    <span class="grow"></span>
+    <button class="icon-btn bell" id="bellB" aria-label="Avisos">${ic('bell')}<i class="bell-n hide" id="bellN"></i></button>
     <button class="icon-btn ai-btn" id="aiB" aria-label="Pergunte ao Tindin">${ic('ai')}<i class="badge hide" id="aiBadge"></i></button>
     <button class="icon-btn" id="snd" aria-label="Som">${ic(Sound.on() ? 'sound' : 'mute')}</button>
     <button class="icon-btn" id="srch" aria-label="Buscar">${ic('search')}</button>
@@ -290,6 +291,8 @@ function renderHome() {
   $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
+  $('#meChip').onclick = () => { Sound.play('tap'); go('me'); };
+  $('#bellB').onclick = () => { Sound.play('tap'); bellSheet(); };
   // carrossel do topo: bolinhas acompanham o arraste e levam à página tocada
   { const tr = $('#hcTrack'), dots = $$('#hcDots button');
     const cur = () => Math.round(tr.scrollLeft / tr.clientWidth);
@@ -330,6 +333,7 @@ async function loadMonth() {
   renderBoxes(d.boxes, s.entrou);
   renderFeed(d.txs);
   renderMoment($('#moment')); // etapa da jornada + dicas (atualiza depois de cada lançamento)
+  refreshBell(); // sininho: recados, contas vencidas, alertas
 }
 
 // Em letras pequenas, quanto tem em cada conta. Tocar abre "Quanto tem em cada conta?"
@@ -1090,7 +1094,7 @@ function renderMe() {
   $('#meAv').onclick = () => emojiSheet(S.me.emoji, S.me.color, async (e, c) => {
     try {
       await api('/api/me', { method: 'PUT', body: { emoji: e, color: c } }); Object.assign(S, await api('/api/me')); Sound.play('save'); renderMe();
-      $('.couple') && ($('.couple').innerHTML = S.members.map(p => `<div class="avatar" style="background:${p.color}" title="${esc(p.name)}">${esc(p.emoji)}</div>`).join(''));
+      $('#meChip .avatar') && Object.assign($('#meChip .avatar'), { textContent: S.me.emoji }).style.setProperty('background', S.me.color);
     } catch (err) { oops(err); }
   });
   $('#pwT').onclick = passwordSheet;

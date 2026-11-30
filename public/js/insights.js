@@ -99,6 +99,51 @@ async function checkRecados() {
   try { const { n } = await api('/api/messages/unread'); $('#aiBadge')?.classList.toggle('hide', !n); } catch { /* sem bolinha */ }
 }
 
+// ---------- Sininho: tudo o que pede atenção num lugar só ----------
+// "Lembrar depois" esconde um item por 3 dias (fica só neste aparelho).
+const snoozed = () => { try { return JSON.parse(localStorage.getItem('mt-bell-snooze') || '{}'); } catch { return {}; } };
+const snooze = (id, days = 3) => { const s = snoozed(); s[id] = Date.now() + days * 864e5; localStorage.setItem('mt-bell-snooze', JSON.stringify(s)); };
+async function inboxItems() {
+  const [ib, br] = await Promise.all([api('/api/inbox'), api('/api/brief').catch(() => ({ answers: {} }))]);
+  const ans = br.answers || {}, man = ans.sexo === 'homem';
+  const qs = Q.filter(s => !s.couple && !(s.t === 'cycle' && man));
+  const done = qs.filter(s => s.t === 'cycle' ? (br.cycle || ans.ciclo) : ans[s.k] !== undefined).length;
+  const sn = snoozed(), live = (id) => !(sn[id] > Date.now());
+  const items = [];
+  if (ib.recados.n) items.push({ id: 'recado', ic: 'heart', tone: 'pink', n: ib.recados.n, title: ib.recados.n === 1 ? `Recado de ${ib.recados.from}` : `${ib.recados.n} recados de ${ib.recados.from}`, text: 'Toque para ler e responder', go: () => chatSheet() });
+  if (ib.stage === 1) items.push({ id: 'alerta', ic: 'bell', tone: 'peach', title: 'Momento de respirar', text: ib.reason, go: () => { const t = $('#hcTrack'); if (t) t.scrollTo({ left: t.clientWidth, behavior: 'smooth' }); } });
+  if (ib.pendentes) items.push({ id: 'pend', ic: 'clock', tone: 'butter', title: ib.pendentes === 1 ? '1 conta esperando ser paga' : `${ib.pendentes} contas esperando ser pagas`, text: 'Já venceram ou vencem hoje', go: () => pendingSheet() });
+  ib.over.forEach(o => items.push({ id: 'over-' + o.k, ic: 'wallet', tone: 'peach', title: `${o.name || (BOXES[o.k]?.n || 'Uma caixinha')} passou do combinado`, text: `Passou ${brl(-o.left)} este mês. Dá para compensar no próximo.`, go: () => boxesSheet() }));
+  if (done < qs.length && live('brief')) items.push({ id: 'brief', ic: 'sparkle', tone: 'lav', title: done ? `Termine o seu briefing (${done} de ${qs.length})` : 'Me conta sobre você (8 min)', text: 'Continue de onde parou. Assim a IA fala do seu jeito.', go: () => briefSheet(), snooze: true });
+  if (ib.note && live('note-' + ib.week)) items.push({ id: 'note-' + ib.week, ic: 'ai', tone: 'lav', title: 'Recado da semana do Tindin', text: ib.note, go: () => sheet(`<h2><span>${ic('ai')} Recado do Tindin</span>${closeBtn}</h2><p class="note-full">${esc(ib.note)}</p>`), snooze: 7 });
+  if (window.PushManager && !pushOn() && live('push')) items.push({ id: 'push', ic: 'phone', tone: 'sky', title: 'Ligue os avisos no celular', text: 'Para saber na hora quando chegar recado ou lançamento', go: () => go('me'), snooze: 14 });
+  return { items, news: ib.news };
+}
+// número na bolinha + balanço quando aparece algo novo desde a última vez que abriu o sininho
+async function refreshBell() {
+  const b = $('#bellB'); if (!b) return;
+  let r; try { r = await inboxItems(); } catch { return; }
+  const n = r.items.reduce((a, i) => a + (i.n || 1), 0), sig = r.items.map(i => i.id + (i.n || '')).join('|');
+  $('#bellN').textContent = n > 9 ? '9+' : n; $('#bellN').classList.toggle('hide', !n);
+  b.classList.toggle('ring', !!n && sig !== localStorage.getItem('mt-bell-seen'));
+  b._sig = sig;
+}
+async function bellSheet() {
+  const b = $('#bellB'); if (b) { localStorage.setItem('mt-bell-seen', b._sig || ''); b.classList.remove('ring'); }
+  const { el, close } = sheet(`<h2><span>${ic('bell')} Avisos</span>${closeBtn}</h2><div id="bellL">${thinking}</div>`);
+  let r; try { r = await inboxItems(); } catch (e) { return oops(e); }
+  const box = $('#bellL', el);
+  box.innerHTML = (r.items.length ? `<div class="card bell-list">${r.items.map((it, i) => `<div class="bell-it"><button class="bell-go" data-i="${i}">
+      <span class="tr-ic t-${it.tone}">${ic(it.ic)}${it.n > 1 ? `<i>${it.n}</i>` : ''}</span><span class="grow"><b>${esc(it.title)}</b><small>${esc(it.text)}</small></span>${ic('right')}</button>
+      ${it.snooze ? `<button class="bell-later" data-s="${i}">lembrar depois</button>` : ''}</div>`).join('')}</div>`
+    : `<div class="card empty" style="padding:22px"><span class="big-ic">${ic('check')}</span><b>Tudo em dia!</b><p>Nada pedindo atenção agora.</p></div>`)
+    + (r.news.length ? `<div class="section-t" style="margin-top:16px"><h3>Novidades</h3></div><div class="card bell-list">${r.news.map(n => `<button class="bell-news" data-tx="${n.tx_id || ''}">
+      <div class="avatar sm" style="background:${n.color}">${esc(n.emoji)}</div><span class="grow">${esc(n.text.replace(/^\S+\s/, ''))}</span></button>`).join('')}</div>` : '');
+  $$('[data-i]', box).forEach(x => x.onclick = () => { const it = r.items[+x.dataset.i]; Sound.play('tap'); close(); setTimeout(() => it.go(), 230); });
+  $$('[data-s]', box).forEach(x => x.onclick = () => { const it = r.items[+x.dataset.s]; snooze(it.id, it.snooze === true ? 3 : it.snooze); Sound.play('tap'); x.closest('.bell-it').remove(); refreshBell(); });
+  $$('[data-tx]', box).forEach(x => x.onclick = () => { if (!x.dataset.tx) return; Sound.play('tap'); close(); setTimeout(() => openTx(+x.dataset.tx), 230); });
+}
+
 // ---------- Nosso momento (tela inicial) ----------
 // Etapa da jornada com barra de progresso, metas e uma faixa de dicas para a realidade de agora.
 const STAGE_SHORT = ['Respirar', 'Colchão', 'Construindo', 'Sonhos', 'Investir'];
