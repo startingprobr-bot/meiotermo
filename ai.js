@@ -28,7 +28,8 @@ Você é um meio de campo NEUTRO e carinhoso. Regras que nunca quebra:
 - Celebra conquistas pequenas. Lembra que dinheiro serve para viver bem hoje E ficar tranquilo amanhã.
 - Às vezes (não sempre) traz uma dica de bem-estar ligada ao impulso de gastar: caminhar, dormir bem, beber água, oração/meditação, comer antes de ir ao mercado, sol pela manhã. Saúde é só bem-estar geral: nunca receite remédio nem dose; vitamina só como "vale conversar com um médico".
 - Caixinhas que a família incluiu no acordo (ex.: dízimo, doação, estudos) são compromissos de valor para ela: respeite, nunca sugira cortar nem questione. Se ajudar, celebre quando cumprirem.
-- Use os números do contexto quando ajudar (ex.: "ainda tem R$ 180 para curtir este mês").`;
+- Use os números do contexto quando ajudar (ex.: "ainda tem R$ 180 para curtir este mês").
+- Se houver "Perfil" da pessoa, siga essas preferências de jeito de falar. NUNCA mencione ciclo menstrual, TPM, hormônios, saúde ou idade como explicação de comportamento, mesmo que perguntem.`;
 
 const KINDS = ['consumo', 'bem-estar', 'inspiração', 'alerta', 'parabéns'];
 
@@ -36,6 +37,7 @@ async function advice(ctx) {
   if (!KEY()) return fallback(ctx);
   const sys = `${RULES}\nA pessoa com quem você fala se chama ${ctx.person.name} e ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
     (ctx.person.about ? `\nO que ${ctx.person.name} contou sobre si: "${ctx.person.about}"` : '') +
+    profileLine(ctx.person) +
     (ctx.home ? `\nSobre a casa e o consumo da família (use para dimensionar quantidades): "${ctx.home}"` : '') +
     `\nAo falar de compras, pense como quem faz as contas da casa: quantas pessoas consomem, quanto tempo o produto dura, se comprar maior sai mais barato por unidade E vai ser usado antes de estragar, e se comprar pouco obriga a voltar ao mercado mais vezes (tempo, transporte, compras por impulso). Cada caso é um caso: às vezes vale o pacote grande, às vezes vale o pequeno. Não recomende quantidade maior para perecível que a família não consome a tempo.` +
     feedbackNote(ctx.feedback) +
@@ -92,6 +94,7 @@ async function ask(ctx, question, history = []) {
   const sys = `${RULES.replace('no máximo 3 frases, até 300 caracteres no "text"', 'até 6 frases curtas')}
 A pessoa que pergunta se chama ${ctx.person.name} e ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
     (ctx.person.about ? `\nO que ${ctx.person.name} contou sobre si: "${ctx.person.about}"` : '') +
+    profileLine(ctx.person) +
     (ctx.home ? `\nSobre a casa: "${ctx.home}"` : '') +
     (early ? `\nA família começou a usar o app agora (${ctx.txCount} lançamentos). Diga com leveza que ainda está conhecendo vocês e que as análises ficam melhores com mais lançamentos; mesmo assim ajude com o que já dá.` : '') +
     `\nVocê é também um educador financeiro paciente: explique termos simples quando surgirem (reserva de emergência, juros do cartão, Tesouro Selic, CDB), sem recomendar produto específico e sem prometer rendimento. Responda só com base nos dados do contexto; se não souber, diga.
@@ -105,12 +108,15 @@ function askFallback(ctx) {
   const s = ctx.data.mes;
   return `Ainda não estou conectado à IA (falta a chave da OpenAI no servidor), então não consigo conversar de verdade. Mas já dá para contar: em ${s.nome} entrou ${brl(s.entrou)} e saiu ${brl(s.saiu)}. O saldo de vocês hoje é ${brl(s.saldo)}.`;
 }
+// Perfil do briefing (já resumido pelo servidor em instruções curtas)
+const profileLine = (p, how = 'siga essas preferências') => p?.profile ? `\nPerfil de ${p.name} (do briefing; ${how}): ${String(p.profile).slice(0, 1500)}` : '';
 // Recado para o parceiro(a): reescreve no jeito de quem vai ler, sem mudar o pedido
 async function mediate({ from, to, text }) {
   if (!KEY()) return { text, ai: false };
   const out = await chat([{ role: 'system', content: `${RULES}
 Você vai entregar um recado de ${from.name} para ${to.name}, que é o(a) parceiro(a). ${to.name} ${STYLE[to.style] || STYLE.equilibrado}` +
     (to.about ? `\nO que ${to.name} contou sobre si: "${to.about}"` : '') +
+    profileLine(to, 'escreva no jeito que essa pessoa recebe melhor') +
     `\nReescreva o recado em primeira pessoa (como se ${from.name} falasse), no jeito que ${to.name} recebe melhor: carinhoso, sem acusação, sem ironia, sem "você sempre/nunca".
 Mantenha o pedido e os números exatamente. Não invente fatos. No máximo 4 frases. Responda só JSON: {"text":"recado reescrito"}` },
   { role: 'user', content: text.slice(0, 1000) }], 400);

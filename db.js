@@ -51,6 +51,14 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, endpoint VARCHAR(600) NOT NULL,
   p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, UNIQUE KEY u (endpoint(255)), INDEX(member_id))`,
 `CREATE TABLE IF NOT EXISTS settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL)`,
+// Briefing de cada pessoa (privado): respostas em JSON, viram instruções curtas para a IA
+`CREATE TABLE IF NOT EXISTS briefs (
+  member_id INT PRIMARY KEY, answers MEDIUMTEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)`,
+// Ciclo menstrual: dado de saúde (LGPD art. 11). Separado, só da própria pessoa, apagável. Nunca vai para o parceiro.
+`CREATE TABLE IF NOT EXISTS cycles (
+  member_id INT PRIMARY KEY, mode VARCHAR(12) NOT NULL DEFAULT 'ciclo', last_start DATE NULL, cycle_len TINYINT NULL,
+  pms TINYINT NOT NULL DEFAULT 0, share_sensitive TINYINT NOT NULL DEFAULT 0, consent_at DATETIME NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)`,
 // Recados do casal pela IA: "original" só quem escreveu vê; "text" é o que chega para o outro (no jeito dele)
 `CREATE TABLE IF NOT EXISTS messages (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, from_member INT NOT NULL, to_member INT NOT NULL,
@@ -70,6 +78,7 @@ const SCHEMA = [
 const COLUMNS = [
   ['families', 'about', 'TEXT NULL'], // "Nossa casa": quantas pessoas, crianças, rotina de compras
   ['families', 'extras', 'TEXT NULL'],
+  ['families', 'couple', 'TEXT NULL'], // briefing do casal (os dois veem): como juntam o dinheiro, quem cuida das contas, encontro financeiro
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
   ['txs', 'ext_id', 'VARCHAR(64) NULL'],
   ['txs', 'open_end', 'TINYINT NOT NULL DEFAULT 0'], // "todo mês, sem data para acabar": o servidor vai criando os próximos meses

@@ -259,6 +259,7 @@ function renderHome() {
   <div class="months" id="months">${monthChips()}</div>
   <div class="grid">
     <section class="side">
+      ${(S.me.brief || 0) < 10 ? `<button class="brief-card" id="briefC"><span class="ie">${ic('sparkle')}</span><span class="grow"><b>Me conta sobre você</b><small>Uns 8 minutos para a IA falar do seu jeito</small></span>${ic('right')}</button>` : ''}
       <button class="install hide" id="inst"><span class="ie">${ic('phone')}</span><span class="grow"><b>Instale no seu celular</b><small>Vira um ícone na tela, abre como app</small></span><span class="inst-x" id="instX" aria-label="Agora não">${ic('x')}</span></button>
       <div class="hero">
         <div class="lbl">Saldo atual</div>
@@ -285,6 +286,7 @@ function renderHome() {
   $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
+  $('#briefC')?.addEventListener('click', () => { Sound.play('pop'); briefSheet(); });
   checkRecados();
   $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
   $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
@@ -1020,6 +1022,7 @@ function renderMe() {
       <div class="field"><label class="lbl2">Nome</label><input id="mn" value="${esc(S.me.name)}" maxlength="40"></div>
       <div class="field"><label class="lbl2">Conte um pouco de você para a IA (só ela lê)</label>
         <textarea id="ma" rows="3" maxlength="500" placeholder="Ex.: Gosto de praticidade, trabalho muito, adoro sair no fim de semana…">${esc(S.me.about)}</textarea></div>
+      <button class="line" id="briefE">Meu jeito e preferências <span>${(S.me.brief || 0) ? `${S.me.brief} respostas · editar` : 'responder (8 min)'}</span></button>
       <details class="fold"><summary>Meu jeito com dinheiro <span id="styleNow">${emo(style[1])} ${style[2]}</span></summary>
         <div class="styles" style="margin-top:8px">${STYLE_OPTS.map(([k, e, t, s]) => `<button class="style-opt ${k === S.me.style ? 'on' : ''}" data-style="${k}"><span>${emo(e)}</span><div><b>${t}</b><small>${s}</small></div></button>`).join('')}</div></details>
       <button class="btn sm" id="saveMe" style="margin:12px 0">Salvar perfil</button>
@@ -1081,6 +1084,7 @@ function renderMe() {
   $('#sndT').onclick = () => { Sound.toggle(); renderMe(); };
   $('#pushT').onclick = enablePush;
   $('#instT').onclick = installApp;
+  $('#briefE').onclick = () => { Sound.play('tap'); briefSheet(); };
   $('#out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; };
   $('#later')?.addEventListener('click', () => { localStorage.setItem('mt-invite', 'later'); Sound.play('tap'); renderMe(); });
   $('#saveHome').onclick = async () => {

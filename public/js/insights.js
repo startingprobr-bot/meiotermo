@@ -71,7 +71,8 @@ async function chatSheet() {
     list.append(card); list.scrollTop = list.scrollHeight;
     let pv;
     try { pv = await api('/api/messages/preview', { body: { to: name, text } }); } catch (e) { card.remove(); q.value = `@${name} ${text}`; return oops(e); }
-    card.innerHTML = `<div><small class="tag-msg">${ic('heart')} ${pv.ai ? `vai chegar assim para ${esc(pv.to.name)}` : `recado para ${esc(pv.to.name)}`}</small><p>${esc(pv.text)}</p>
+    card.innerHTML = `<div>${pv.sensitive ? `<small class="sens">${ic('heart')} ${esc(pv.to.name)} marcou esta semana como mais sensível. Se der, deixe assuntos pesados para outro dia.</small>` : ''}
+      <small class="tag-msg">${ic('heart')} ${pv.ai ? `vai chegar assim para ${esc(pv.to.name)}` : `recado para ${esc(pv.to.name)}`}</small><p>${esc(pv.text)}</p>
       ${pv.ai ? `<small class="orig">Você escreveu: "${esc(text)}"</small>` : '<small class="orig">A IA está sem chave, então o recado vai do seu jeito.</small>'}
       <div class="msg-btns"><button class="btn sm" data-go="ai">Enviar</button>${pv.ai ? '<button class="btn ghost sm" data-go="mine">Do meu jeito</button>' : ''}<button class="btn ghost sm" data-go="no">Cancelar</button></div></div>`;
     list.scrollTop = list.scrollHeight;

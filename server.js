@@ -134,7 +134,10 @@ app.get('/api/me', auth, wrap(async (req, res) => {
   const [members] = await pool.query('SELECT id,name,emoji,color,style FROM members WHERE family_id=? ORDER BY id', [fid]);
   const accounts = await accountsOf(fid);
   const [categories] = await pool.query('SELECT id,name,emoji,kind,box FROM categories WHERE family_id=? AND active=1 ORDER BY sort,id', [fid]);
-  res.json({ me: { id: m.id, name: m.name, emoji: m.emoji, color: m.color, style: m.style, about: m.about || '', email: m.email },
+  // quantas perguntas do briefing a pessoa já respondeu (só o número; o conteúdo fica em /api/brief)
+  const [[br]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [m.id]);
+  res.json({ me: { id: m.id, name: m.name, emoji: m.emoji, color: m.color, style: m.style, about: m.about || '', email: m.email,
+    brief: Object.keys(parseJSON(br?.answers)).length },
     family, members, accounts, categories, ai: ai.enabled(), vapid: await getSetting('vapid_public') });
 }));
 app.put('/api/me', auth, wrap(async (req, res) => {
@@ -560,7 +563,7 @@ app.post('/api/tx/:id/advice', auth, wrap(async (req, res) => {
     if (r) receipt = { store: r.store, total: r.total, items: JSON.parse(r.items) };
   }
   const ctx = {
-    person: { name: m.name, style: m.style, about: m.about },
+    person: { name: m.name, style: m.style, about: m.about, profile: (await profileNote(m.id)).note },
     registered_by: t.member_id === m.id ? 'a própria pessoa' : 'o parceiro(a)',
     tx: { id: t.id, type: t.type === 'in' ? 'entrada' : 'saída', amount: t.amount, description: t.description, category: t.cat, box: t.box, date: t.date },
     month: { entrou: d.summary.entrou, saiu: d.summary.saiu, saldo_atual: d.summary.saldo, previsto_fim_do_mes: d.summary.previsto },
@@ -670,6 +673,95 @@ app.get('/api/stats', auth, wrap(async (req, res) => {
   res.json({ ym, cats: cats.map(c => ({ ...c, v: money(c.v) })), months: all });
 }));
 
+// ---- Briefing: quem é cada pessoa (privado) e como o casal se organiza (os dois veem) ----
+const parseJSON = (s, d = {}) => { try { const v = JSON.parse(s || ''); return v && typeof v === 'object' ? v : d; } catch { return d; } };
+const cleanAnswers = (a) => Object.fromEntries(Object.entries(a && typeof a === 'object' ? a : {}).slice(0, 80)
+  .filter(([k]) => /^[a-z0-9_]{1,24}$/i.test(k))
+  .map(([k, v]) => [k, Array.isArray(v) ? v.slice(0, 12).map(x => String(x).slice(0, 40)) : typeof v === 'number' ? v : String(v ?? '').slice(0, 300)]));
+app.get('/api/brief', auth, wrap(async (req, res) => {
+  const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [req.session.mid]);
+  const [[f]] = await pool.query('SELECT couple FROM families WHERE id=?', [req.session.fid]);
+  const [[c]] = await pool.query('SELECT mode,last_start,cycle_len,pms,share_sensitive FROM cycles WHERE member_id=?', [req.session.mid]);
+  res.json({ answers: parseJSON(b?.answers), couple: parseJSON(f?.couple), cycle: c || null });
+}));
+app.put('/api/brief', auth, wrap(async (req, res) => {
+  const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [req.session.mid]);
+  const answers = { ...parseJSON(b?.answers), ...cleanAnswers(req.body.answers) }; // vai salvando aos poucos
+  await pool.query('INSERT INTO briefs (member_id,answers) VALUES (?,?) ON DUPLICATE KEY UPDATE answers=VALUES(answers)', [req.session.mid, JSON.stringify(answers)]);
+  if (STYLES.includes(answers.style)) await pool.query('UPDATE members SET style=? WHERE id=?', [answers.style, req.session.mid]);
+  res.json({ ok: true, n: Object.keys(answers).length });
+}));
+app.put('/api/couple', auth, wrap(async (req, res) => {
+  const [[f]] = await pool.query('SELECT couple FROM families WHERE id=?', [req.session.fid]);
+  const couple = { ...parseJSON(f?.couple), ...cleanAnswers(req.body.couple) };
+  await pool.query('UPDATE families SET couple=? WHERE id=?', [JSON.stringify(couple), req.session.fid]);
+  res.json({ ok: true });
+}));
+// Ciclo: só com consentimento explícito; só a própria pessoa lê; apagar remove tudo
+app.put('/api/cycle', auth, wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.consent !== true) throw bad('Precisamos do seu consentimento para guardar esse dado');
+  const mode = ['ciclo', 'menopausa'].includes(b.mode) ? b.mode : 'ciclo';
+  const last = /^\d{4}-\d{2}-\d{2}$/.test(b.last_start || '') && b.last_start <= today() ? b.last_start : null;
+  const len = Math.min(45, Math.max(21, +b.cycle_len || 28));
+  await pool.query(`INSERT INTO cycles (member_id,mode,last_start,cycle_len,pms,share_sensitive,consent_at) VALUES (?,?,?,?,?,?,NOW())
+    ON DUPLICATE KEY UPDATE mode=VALUES(mode),last_start=VALUES(last_start),cycle_len=VALUES(cycle_len),pms=VALUES(pms),share_sensitive=VALUES(share_sensitive)`,
+    [req.session.mid, mode, last, len, b.pms ? 1 : 0, b.share_sensitive ? 1 : 0]);
+  res.json({ ok: true });
+}));
+app.delete('/api/cycle', auth, wrap(async (req, res) => {
+  await pool.query('DELETE FROM cycles WHERE member_id=?', [req.session.mid]);
+  res.json({ ok: true });
+}));
+
+// Fase do ciclo (estimada pela data e duração). Só "semana pré-menstrual" importa: os últimos 5 dias do ciclo.
+function lateLuteal(c) {
+  if (!c || c.mode !== 'ciclo' || !c.last_start) return false;
+  const len = c.cycle_len || 28, days = Math.floor((Date.parse(today()) - Date.parse(c.last_start)) / 864e5);
+  if (days < 0) return false;
+  return days % len >= len - 5;
+}
+// Respostas do briefing → instruções curtas para a IA (nunca o questionário cru, nunca a palavra "ciclo")
+const BR = {
+  voz: { direto: 'prefere que vá direto ao ponto', carinho: 'prefere ouvir com carinho e acolhimento antes do assunto' },
+  forma: { numeros: 'entende melhor com números concretos', sentimentos: 'entende melhor falando do que sente e do que importa', ambos: 'gosta de números com um toque de sentimento' },
+  ritmo: { agora: 'gosta de resolver na hora', tempo: 'precisa de um tempo para pensar antes de decidir; proponha, não pressione' },
+  cuidado: { palavras: 'se sente cuidado(a) com palavras de reconhecimento', tempo: 'valoriza tempo junto', pratica: 'valoriza ajuda prática', presentes: 'valoriza pequenos gestos e presentes', toque: 'valoriza carinho e proximidade' },
+  divida: { pesa: 'há uma dívida que pesa: seja gentil e mostre caminhos, nunca culpa' },
+  estresse: { alto: 'está num momento de estresse alto: mensagens curtas e leves' },
+  ajuda_impulso: { lembrete: 'pediu para ser lembrado(a) com leveza quando houver compra por impulso', resumo: 'prefere falar de impulsos só no resumo, não na hora', nao: 'não quer comentários sobre impulsos' },
+  cerbasi: { poupador: 'se vê como poupador(a)', gastador: 'se vê como gastador(a)', descontrolado: 'sente que às vezes perde o controle dos gastos', desligado: 'costuma se desligar do assunto dinheiro', financista: 'gosta de planejar e acompanhar números' },
+};
+const SCRIPT = { av: 'tende a evitar o assunto dinheiro (medo/culpa): comece pelo que já está seguro, nada de alarme',
+  wo: 'tende a ver o dinheiro como solução de tudo e a comprar para aliviar: ofereça trocas, não proibições',
+  st: 'liga dinheiro a valor pessoal: nunca compare com outras pessoas',
+  vi: 'é vigilante com dinheiro: reconheça o cuidado e lembre que aproveitar o combinado também faz parte' };
+async function profileNote(memberId) {
+  const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [memberId]);
+  const [[c]] = await pool.query('SELECT * FROM cycles WHERE member_id=?', [memberId]);
+  const a = parseJSON(b?.answers), out = [];
+  // padrões de crença: média das 2 afirmações (1 a 5); 4+ conta como forte
+  for (const k of ['av', 'wo', 'st', 'vi']) { const v = ((+a[k + '1'] || 0) + (+a[k + '2'] || 0)) / 2; if (v >= 4) out.push(SCRIPT[k]); }
+  for (const [k, map] of Object.entries(BR)) if (map[a[k]]) out.push(map[a[k]]);
+  const list = (k) => (Array.isArray(a[k]) ? a[k] : []).join(', ');
+  if (list('machuca')) out.push(`evite: ${list('machuca')}`);
+  if (list('ajuda')) out.push(`ajuda: ${list('ajuda')}`);
+  if (list('gatilhos')) out.push(`compra mais por impulso quando: ${list('gatilhos')}`);
+  if (list('escorrega')) out.push(`onde mais escorrega: ${list('escorrega')}`);
+  if (a.casa) out.push(`na infância, o dinheiro em casa: ${a.casa}`);
+  if (a.sonho) out.push(`sonho principal: "${String(a.sonho).slice(0, 120)}"`);
+  if (a.medo) out.push(`maior medo com dinheiro: "${String(a.medo).slice(0, 120)}"`);
+  if (list('momento') && !list('momento').includes('nada')) out.push(`momento de vida: ${list('momento')}`);
+  if (a.idade) out.push(`faixa de idade: ${a.idade}`);
+  if (a.hora || a.dia) out.push(`melhor momento para falar de dinheiro: ${[a.hora, a.dia].filter(Boolean).join(', ')}`);
+  if (a.rotina) out.push(`rotina ${a.rotina}`);
+  if (a.arrepende === 'muitas vezes') out.push('costuma se arrepender de compras por impulso');
+  if (list('segura')) out.push(`o que ajuda a segurar a vontade: ${list('segura')}`);
+  const sensitive = lateLuteal(c);
+  if (sensitive) out.push('ESTA SEMANA: use tom ainda mais acolhedor, sem cobrança nem prazo; sugira deixar decisões grandes para outro dia. Nunca diga o motivo.');
+  return { note: out.join('; '), sensitive, share: !!c?.share_sensitive };
+}
+
 // ---- Pergunte ao Tindin (IA) ----
 async function askContext(m) {
   const ym = today().slice(0, 7), d = await monthData(m.family_id, ym);
@@ -682,7 +774,7 @@ async function askContext(m) {
   const [accs] = await pool.query('SELECT name FROM accounts WHERE family_id=? AND active=1', [m.family_id]);
   const bal = await accountsOf(m.family_id);
   return {
-    person: { name: m.name, style: m.style, about: m.about }, home: fam?.about || null, txCount: +cnt.n,
+    person: { name: m.name, style: m.style, about: m.about, profile: (await profileNote(m.id)).note }, home: fam?.about || null, txCount: +cnt.n,
     data: { hoje: today(), mes: { nome: MES[+ym.slice(5) - 1], ...d.summary }, caixinhas: d.boxes, gastos_por_categoria: cats.map(c => ({ ...c, v: money(c.v) })),
       contas: bal.map(a => ({ nome: a.name, saldo: a.balance })), ultimos_lancamentos: recent, total_contas: accs.length },
   };
@@ -703,8 +795,10 @@ app.post('/api/messages/preview', auth, wrap(async (req, res) => {
   const m = await me(req), to = await partnerOf(m, req.body.to), text = String(req.body.text || '').trim().slice(0, 1000);
   if (!to) throw bad('Convide seu par para a família primeiro (Eu → Nossa família)');
   if (!text) throw bad('Escreva o recado');
-  const r = await ai.mediate({ from: m, to, text });
-  res.json({ to: { id: to.id, name: to.name }, ...r });
+  // o recado é escrito no jeito de quem vai LER; "semana sensível" só aparece se a própria pessoa ligou o aviso
+  const p = await profileNote(to.id);
+  const r = await ai.mediate({ from: m, to: { ...to, profile: p.note }, text });
+  res.json({ to: { id: to.id, name: to.name }, ...r, sensitive: p.sensitive && p.share });
 }));
 app.post('/api/messages', auth, wrap(async (req, res) => {
   const m = await me(req), to = await partnerOf(m, req.body.to);
