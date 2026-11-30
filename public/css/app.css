@@ -815,3 +815,4 @@ a.btn { text-decoration: none; }
 .bf-scale button b { width: 28px; height: 28px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; font-size: 14px; flex: none; }
 .bf-scale button.on { transform: none; }
 .bf-scale button.on b { background: var(--lav-d); color: #fff; }
+.bf-free { margin-top: 12px; }

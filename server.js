@@ -678,7 +678,7 @@ app.get('/api/stats', auth, wrap(async (req, res) => {
 const parseJSON = (s, d = {}) => { try { const v = JSON.parse(s || ''); return v && typeof v === 'object' ? v : d; } catch { return d; } };
 const cleanAnswers = (a) => Object.fromEntries(Object.entries(a && typeof a === 'object' ? a : {}).slice(0, 80)
   .filter(([k]) => /^[a-z0-9_]{1,24}$/i.test(k))
-  .map(([k, v]) => [k, Array.isArray(v) ? v.slice(0, 12).map(x => String(x).slice(0, 40)) : typeof v === 'number' ? v : String(v ?? '').slice(0, 300)]));
+  .map(([k, v]) => [k, Array.isArray(v) ? v.slice(0, 12).map(x => String(x).slice(0, 40)) : typeof v === 'number' ? v : String(v ?? '').slice(0, 1000)]));
 app.get('/api/brief', auth, wrap(async (req, res) => {
   const [[b]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [req.session.mid]);
   const [[f]] = await pool.query('SELECT couple FROM families WHERE id=?', [req.session.fid]);
@@ -753,6 +753,7 @@ async function profileNote(memberId) {
   if (a.sonho) out.push(`sonho principal: "${String(a.sonho).slice(0, 120)}"`);
   if (a.medo) out.push(`maior medo com dinheiro: "${String(a.medo).slice(0, 120)}"`);
   if (list('momento') && !list('momento').includes('nada')) out.push(`momento de vida: ${list('momento')}`);
+  if (a.momento_txt) out.push(`sobre o momento, contou: "${String(a.momento_txt).slice(0, 400)}"`);
   if (a.idade) out.push(`faixa de idade: ${a.idade}`);
   if (a.hora || a.dia) out.push(`melhor momento para falar de dinheiro: ${[a.hora, a.dia].filter(Boolean).join(', ')}`);
   if (a.rotina) out.push(`rotina ${a.rotina}`);

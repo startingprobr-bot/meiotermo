@@ -92,7 +92,8 @@ const Q = [
   { b: 'momento', k: 'rotina', t: 'one', q: 'Como é a sua rotina?', o: [['tranquila', 'Tranquila'], ['corrida', 'Corrida'], ['turno ou escala', 'Turno ou escala'], ['home office', 'Home office']] },
   { b: 'momento', k: 'renda', t: 'one', q: 'Sua renda é…', o: [['fixa', 'Fixa', 'Salário igual todo mês'], ['varia', 'Varia', 'Autônomo, comissão, bicos'], ['mista', 'Uma parte fixa, outra varia']] },
   { b: 'momento', k: 'estresse', t: 'one', q: 'Como está o estresse agora?', o: [['baixo', 'Baixo'], ['medio', 'Médio'], ['alto', 'Alto']] },
-  { b: 'momento', k: 'momento', t: 'many', q: 'Está passando por alguma fase especial?', o: ['nada especial', 'bebê a caminho ou pequeno', 'mudança de casa', 'desemprego', 'estudando', 'doença na família', 'casamento'] },
+  { b: 'momento', k: 'momento', t: 'many', free: 'momento_txt', q: 'Está passando por alguma fase especial?', o: ['nada especial', 'bebê a caminho ou pequeno', 'mudança de casa', 'desemprego', 'estudando', 'doença na família', 'casamento'] },
+  { b: 'momento', k: 'sexo', t: 'one', q: 'Você é…', ex: 'Só para o app saber quais perguntas fazem sentido para você (a próxima parte é sobre ciclo menstrual).', o: [['mulher', 'Mulher'], ['homem', 'Homem'], ['outro', 'Prefiro não dizer']] },
   // Ciclo: tela própria, com consentimento
   { b: 'ciclo', k: 'ciclo', t: 'cycle', q: 'Quer que a IA leve em conta o seu ciclo menstrual?' },
   // Do casal (salva na família)
@@ -117,7 +118,10 @@ async function briefSheet(startAt) {
     if (s.k === 'style' && S.me) S.me.style = v;
     S.me.brief = Object.keys(ans).length;
   };
-  const next = () => { i = i + 1 < Q.length ? i + 1 : -2; paint(); };
+  // homem não vê a parte do ciclo menstrual
+  const skip = (s) => s && s.t === 'cycle' && ans.sexo === 'homem';
+  const next = () => { do { i = i + 1 < Q.length ? i + 1 : -2; } while (i >= 0 && skip(Q[i])); paint(); };
+  const prev = () => { do { i = Math.max(0, i - 1); } while (i > 0 && skip(Q[i])); paint(); };
 
   function paint() {
     if (i === -2) return done();
@@ -128,8 +132,9 @@ async function briefSheet(startAt) {
     if (s.t === 'scale') ui = `<div class="bf-scale">${SCALE.map(([v, l]) => `<button class="${+cur === v ? 'on' : ''}" data-v="${v}"><b>${v}</b><span>${l}</span></button>`).join('')}</div>`;
     if (s.t === 'one') ui = `<div class="bf-opts">${s.o.map(([v, l, d]) => `<button class="bf-opt ${cur === v ? 'on' : ''}" data-v="${esc(v)}"><b>${esc(l)}</b>${d ? `<small>${esc(d)}</small>` : ''}</button>`).join('')}</div>`;
     if (s.t === 'many') ui = `<div class="chips bf-many">${s.o.map(v => `<button class="chip ${[].concat(cur || []).includes(v) ? 'on' : ''}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>
+      ${s.free ? `<textarea id="bfFree" class="bf-free" rows="3" maxlength="1000" placeholder="Quer contar mais? Escreva à vontade.">${esc(ans[s.free] || '')}</textarea>` : ''}
       <button class="btn" id="bfOk" style="margin-top:14px">Continuar</button>`;
-    if (s.t === 'text') ui = `<textarea id="bfTxt" rows="3" maxlength="300" placeholder="${esc(s.ph || '')}">${esc(cur || '')}</textarea><button class="btn" id="bfOk" style="margin-top:12px">Continuar</button>`;
+    if (s.t === 'text') ui = `<textarea id="bfTxt" rows="4" maxlength="1000" placeholder="${esc(s.ph || '')}">${esc(cur || '')}</textarea><button class="btn" id="bfOk" style="margin-top:12px">Continuar</button>`;
     if (s.t === 'cycle') ui = cycleUI();
     body.innerHTML = `<div class="bf-top"><span>${esc(bt)}</span><span>${i + 1} de ${Q.length}</span></div><div class="prog"><i style="width:${pct}%"></i></div>
       ${first ? `<p class="bf-intro">${esc(bi)}</p>` : ''}
@@ -145,9 +150,14 @@ async function briefSheet(startAt) {
     $$('.bf-many [data-v]', body).forEach(b => b.onclick = () => { b.classList.toggle('on'); Sound.play('tap'); });
     $('#bfOk', body)?.addEventListener('click', async () => {
       const v = s.t === 'many' ? $$('.bf-many .on', body).map(x => x.dataset.v) : $('#bfTxt', body).value.trim();
-      try { if (v.length) await save(s, v); next(); } catch (e) { oops(e); }
+      try {
+        if (v.length) await save(s, v);
+        const free = $('#bfFree', body)?.value.trim();
+        if (s.free && free !== undefined && free !== (ans[s.free] || '')) await save({ k: s.free }, free);
+        next();
+      } catch (e) { oops(e); }
     });
-    $('#bfBack', body).onclick = () => { i = Math.max(0, i - 1); Sound.play('tap'); paint(); };
+    $('#bfBack', body).onclick = () => { Sound.play('tap'); prev(); };
     $('#bfSkip', body).onclick = () => { Sound.play('tap'); next(); };
     $('#bfLater', body).onclick = () => { close(); toast(`${ic('check')} Guardei o que você respondeu. Continue quando quiser em Eu.`); };
     if (s.t === 'cycle') bindCycle();
