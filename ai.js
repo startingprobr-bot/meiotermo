@@ -29,7 +29,8 @@ Você é um meio de campo NEUTRO e carinhoso. Regras que nunca quebra:
 - Às vezes (não sempre) traz uma dica de bem-estar ligada ao impulso de gastar: caminhar, dormir bem, beber água, oração/meditação, comer antes de ir ao mercado, sol pela manhã. Saúde é só bem-estar geral: nunca receite remédio nem dose; vitamina só como "vale conversar com um médico".
 - Caixinhas que a família incluiu no acordo (ex.: dízimo, doação, estudos) são compromissos de valor para ela: respeite, nunca sugira cortar nem questione. Se ajudar, celebre quando cumprirem.
 - Use os números do contexto quando ajudar (ex.: "ainda tem R$ 180 para curtir este mês").
-- Se houver "Perfil" da pessoa, siga essas preferências de jeito de falar. NUNCA mencione ciclo menstrual, TPM, hormônios, saúde ou idade como explicação de comportamento, mesmo que perguntem.`;
+- Se houver "Perfil" da pessoa, siga essas preferências de jeito de falar. NUNCA mencione ciclo menstrual, TPM, hormônios, saúde ou idade como explicação de comportamento, mesmo que perguntem.
+- Respeite o "momento" da família (etapa da jornada). Etapas 1 (Respirar) e 2 (Colchão): NUNCA fale de investir, de comprar coisas novas ou de "aproveitar"; foque em fôlego, pagar o essencial, renegociar, renda extra, dinheiro esquecido e economia. Etapa 0: ainda conhecendo, seja leve. Só nas etapas 4 e 5 fale de sonhos e investimentos, sempre como educação, sem indicar produto.`;
 
 const KINDS = ['consumo', 'bem-estar', 'inspiração', 'alerta', 'parabéns'];
 
@@ -179,4 +180,17 @@ function fallback(ctx) {
 }
 const brl = (n) => 'R$ ' + (+n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-module.exports = { advice, ask, mediate, readReceipt, readBill, categorize, enabled: () => !!KEY() };
+// Recado da semana na tela inicial: um parágrafo curto, do jeito da pessoa, de acordo com a etapa da jornada
+async function weeklyNote(ctx) {
+  const mo = ctx.moment;
+  const out = await chat([{ role: 'system', content: `${RULES}
+Você escreve o recado da semana do Tindin para ${ctx.person.name}, que aparece na tela inicial. ${STYLE[ctx.person.style] || STYLE.equilibrado}` +
+    profileLine(ctx.person) +
+    `\nEtapa da família: ${mo.stage} (${mo.label}). Motivo: ${mo.reason}. Reserva cobre ${mo.reserveDays} dias; custo de vida essencial ${mo.custo} por mês; renda ${mo.variable ? 'variável' : 'fixa'}.` +
+    (mo.next ? ` Faltam ${mo.next.missing} para a etapa ${mo.next.label}.` : '') +
+    `\nDicas que já aparecem para eles (não repita, complemente): ${ctx.tips.join('; ')}.
+Escreva 2 ou 3 frases: reconheça o momento sem drama, dê UMA ação concreta para esta semana e termine com ânimo. Responda só JSON: {"text":"recado"}` }], 300);
+  return String(out.text || '').slice(0, 600);
+}
+
+module.exports = { advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };

@@ -99,6 +99,59 @@ async function checkRecados() {
   try { const { n } = await api('/api/messages/unread'); $('#aiBadge')?.classList.toggle('hide', !n); } catch { /* sem bolinha */ }
 }
 
+// ---------- Nosso momento (tela inicial) ----------
+// Etapa da jornada com barra de progresso, metas e uma faixa de dicas para a realidade de agora.
+const STAGE_SHORT = ['Respirar', 'Colchão', 'Construindo', 'Sonhos', 'Investir'];
+const STAGE_IC = ['leaf', 'leaf', 'piggy', 'piggy', 'sparkle', 'spark'];
+async function renderMoment(host) {
+  if (!host) return;
+  let mo; try { mo = await api('/api/moment'); } catch { host.innerHTML = ''; return; }
+  const bar = `<div class="journey" aria-label="Jornada: etapa ${mo.stage} de 5">
+      <div class="jr-track">${STAGE_SHORT.map((_, i) => `<i class="${mo.stage && i < mo.stage ? 'done' : ''} ${i === mo.stage - 1 ? 'cur' : ''}"></i>`).join('')}
+        ${mo.stage ? `<b class="jr-dot" style="left:${Math.min(100, mo.pos / 5 * 100)}%"></b>` : ''}</div>
+      <div class="jr-lbl">${STAGE_SHORT.map((n, i) => `<span class="${i === mo.stage - 1 ? 'on' : ''}">${n}</span>`).join('')}</div></div>`;
+  const cards = [];
+  if (mo.recado) cards.push(`<div class="tipc recado"><small>${ic('heart')} recado de ${esc(mo.recado.from)}</small><p>${esc(mo.recado.text)}</p><div class="tipc-b"><button data-go="chat">Responder</button></div></div>`);
+  if (mo.note) cards.push(`<div class="tipc note"><small>${ic('ai')} recado do Tindin</small><p>${esc(mo.note)}</p></div>`);
+  mo.tips.forEach((t, i) => cards.push(`<div class="tipc" data-t="${i}"><small>${esc(t.cat)}</small><b>${esc(t.title)}</b><p>${esc(t.text)}</p>
+    <div class="tipc-b"><button data-see="${i}">Ver como</button><button data-mark="feito" data-id="${esc(t.id)}">${ic('check')} Já fiz</button><button data-mark="nao" data-id="${esc(t.id)}">Não serve</button></div></div>`));
+  host.innerHTML = `<button class="card moment st${mo.stage}" id="moB">
+      <div class="mo-h"><span class="mo-badge">${ic(STAGE_IC[mo.stage])} ${mo.stage ? `Etapa ${mo.stage} · ` : ''}${esc(mo.label)}</span><span class="mo-more">metas ${ic('right')}</span></div>
+      <p class="mo-r">${esc(mo.reason)}</p>${bar}
+      ${mo.next ? `<p class="mo-next">Faltam <b class="num">${brl(mo.next.missing)}</b> para chegar em <b>${esc(mo.next.label)}</b></p>` : ''}</button>
+    ${cards.length ? `<div class="tip-strip">${cards.join('')}</div>` : ''}`;
+  $('#moB', host).onclick = () => { Sound.play('tap'); goalsSheet(mo); };
+  $$('[data-see]', host).forEach(b => b.onclick = () => { Sound.play('tap'); tipSheet(mo.tips[+b.dataset.see]); });
+  $$('[data-go=chat]', host).forEach(b => b.onclick = () => { Sound.play('tap'); chatSheet(); });
+  $$('[data-mark]', host).forEach(b => b.onclick = async () => {
+    try {
+      await api(`/api/tips/${b.dataset.id}`, { body: { status: b.dataset.mark } });
+      Sound.play(b.dataset.mark === 'feito' ? 'save' : 'tap'); vibrate(8);
+      toast(b.dataset.mark === 'feito' ? `${ic('check')} Boa! Uma a menos` : 'Tudo bem, vou trazer outra');
+      renderMoment(host);
+    } catch (e) { oops(e); }
+  });
+}
+// Passo a passo de uma dica
+function tipSheet(t) {
+  const { el, close } = sheet(`<h2><span>${esc(t.title)}</span>${closeBtn}</h2><p class="page-s" style="margin-top:-6px">${esc(t.text)}</p>
+    <ol class="tip-steps">${t.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    ${t.link ? `<a class="btn" href="${esc(t.link)}" target="_blank" rel="noopener">${ic('right')} Abrir o site oficial</a>` : ''}
+    ${t.action === 'brief' ? `<button class="btn" id="tsBrief">${ic('sparkle')} Responder agora</button>` : ''}`);
+  $('#tsBrief', el)?.addEventListener('click', () => { close(); setTimeout(() => briefSheet(), 250); });
+}
+// Metas com barras de progresso e o "por que esse número?"
+function goalsSheet(mo) {
+  sheet(`<h2><span>Nossas metas</span>${closeBtn}</h2>
+    <p class="page-s" style="margin-top:-6px">Custo de vida essencial: <b class="num">${brl(mo.custo)}</b> por mês${mo.variable ? ` · renda variável (base: <b class="num">${brl(mo.refIncome)}</b>)` : ''}.</p>
+    ${mo.goals.map(g => `<div class="card goal"><div class="goal-h"><b>${esc(g.name)}</b><span>${g.pct.toLocaleString('pt-BR')}%</span></div>
+      <div class="bar"><i style="width:${Math.max(1, g.pct)}%"></i></div>
+      <div class="goal-v"><span class="num">${brl(g.current)}</span><span>de <b class="num">${brl(g.target)}</b></span></div>
+      ${g.target > g.current ? `<small class="goal-f">Falta <b class="num">${brl(g.target - g.current)}</b></small>` : `<small class="goal-f ok">${ic('check')} Meta alcançada</small>`}
+      <details class="goal-why"><summary>Por que esse número?</summary><p>${esc(g.why)}</p></details></div>`).join('')}
+    <p class="hint" style="text-align:left">A regra 50/30/20 é o acordo do mês: Essencial, Viver e Guardar. Dá para ajustar em "Nosso acordo do mês".</p>`);
+}
+
 // ---------- Gráficos ----------
 // Cores das caixinhas (validadas para daltonismo e contraste): Essencial azul, Guardar verde, Viver mostarda, extras lilás.
 const BOX_COLOR = { essencial: '#3B82C4', guardar: '#2F9C77', viver: '#B8862A' };

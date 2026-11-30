@@ -49,6 +49,7 @@ const Q = [
   // Seu momento
   { b: 'momento', k: 'idade', t: 'one', q: 'Sua faixa de idade', o: [['18 a 24', '18 a 24'], ['25 a 34', '25 a 34'], ['35 a 44', '35 a 44'], ['45 a 54', '45 a 54'], ['55 ou mais', '55 ou mais']] },
   { b: 'momento', k: 'rotina', t: 'one', q: 'Como é a sua rotina?', o: [['tranquila', 'Tranquila'], ['corrida', 'Corrida'], ['turno ou escala', 'Turno ou escala'], ['home office', 'Home office']] },
+  { b: 'momento', k: 'renda', t: 'one', q: 'Sua renda é…', o: [['fixa', 'Fixa', 'Salário igual todo mês'], ['varia', 'Varia', 'Autônomo, comissão, bicos'], ['mista', 'Uma parte fixa, outra varia']] },
   { b: 'momento', k: 'estresse', t: 'one', q: 'Como está o estresse agora?', o: [['baixo', 'Baixo'], ['medio', 'Médio'], ['alto', 'Alto']] },
   { b: 'momento', k: 'momento', t: 'many', q: 'Está passando por alguma fase especial?', o: ['nada especial', 'bebê a caminho ou pequeno', 'mudança de casa', 'desemprego', 'estudando', 'doença na família', 'casamento'] },
   // Ciclo: tela própria, com consentimento

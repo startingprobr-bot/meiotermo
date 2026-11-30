@@ -267,6 +267,7 @@ function renderHome() {
         <div class="acc-bal" id="accBal"></div>
         <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
       </div>
+      <div id="moment"></div>
       <div class="flow">
         <div class="card in"><div class="dot">${ic('in')}</div><div><small>Entrou</small><b class="num" id="entrou">R$ 0,00</b></div></div>
         <div class="card out"><div class="dot">${ic('out')}</div><div><small>Saiu</small><b class="num" id="saiu">R$ 0,00</b></div></div>
@@ -321,6 +322,7 @@ async function loadMonth() {
   renderAccBal(s.saldo);
   renderBoxes(d.boxes, s.entrou);
   renderFeed(d.txs);
+  renderMoment($('#moment')); // etapa da jornada + dicas (atualiza depois de cada lançamento)
 }
 
 // Em letras pequenas, quanto tem em cada conta. Tocar abre "Quanto tem em cada conta?"

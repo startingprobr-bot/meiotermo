@@ -568,6 +568,7 @@ app.post('/api/tx/:id/advice', auth, wrap(async (req, res) => {
     tx: { id: t.id, type: t.type === 'in' ? 'entrada' : 'saída', amount: t.amount, description: t.description, category: t.cat, box: t.box, date: t.date },
     month: { entrou: d.summary.entrou, saiu: d.summary.saiu, saldo_atual: d.summary.saldo, previsto_fim_do_mes: d.summary.previsto },
     boxes: d.boxes, receipt,
+    momento: await momentBrief(m.family_id),
     home: fam?.about || null,
     feedback: fb.map(f => ({ gostou: f.rating > 0, conselho: f.advice_title, motivo: f.reason || undefined })),
   };
@@ -762,6 +763,113 @@ async function profileNote(memberId) {
   return { note: out.join('; '), sensitive, share: !!c?.share_sensitive };
 }
 
+// ---- Nosso momento: em que etapa da jornada a família está (regras fixas, sem IA) ----
+// 0 começo · 1 Respirar · 2 Colchão · 3 Construindo · 4 Sonhos · 5 Fazer o dinheiro trabalhar
+const STAGES = ['Conhecendo vocês', 'Respirar', 'Colchão', 'Construindo', 'Sonhos', 'Fazer o dinheiro trabalhar'];
+const RESERVE_STEPS = [0.25, 1, 3, 6]; // meses de custo de vida para entrar nas etapas 2, 3, 4 e 5
+async function momentOf(fid) {
+  const ym = today().slice(0, 7), d = await monthData(fid, ym), s = d.summary;
+  const start6 = addMonths(`${ym}-01`, -6), endPrev = ymd(new Date(Date.parse(`${ym}-01`) - 864e5));
+  // meses completos anteriores: entradas, saídas e saídas da caixinha Essencial (só pagos)
+  const [months] = await pool.query(`SELECT DATE_FORMAT(t.date,'%Y-%m') ym, SUM(IF(t.type='in',t.amount,0)) entrou,
+    SUM(IF(t.type='out',t.amount,0)) saiu, SUM(IF(t.type='out' AND c.box='essencial',t.amount,0)) essencial
+    FROM txs t LEFT JOIN categories c ON c.id=t.category_id
+    WHERE t.family_id=? AND t.paid=1 AND t.date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start6, endPrev]);
+  const [[first]] = await pool.query('SELECT MIN(date) d, COUNT(*) n FROM txs WHERE family_id=?', [fid]);
+  const last3 = months.slice(-3), avg = (arr, k) => arr.length ? arr.reduce((a, m) => a + +m[k], 0) / arr.length : 0;
+  // custo de vida = média do Essencial; se ainda não houver, média de tudo que saiu; senão, o que saiu este mês
+  const custo = avg(last3.filter(m => +m.essencial > 0), 'essencial') || avg(last3.filter(m => +m.saiu > 0), 'saiu') || +s.saiu || 0;
+  const saldo = +s.saldo, reserve = custo ? saldo / custo : 0;
+  // renda: fixa ou variável (briefing de alguém da família ou entradas que variam mais de 25%)
+  const ins = months.map(m => +m.entrou).filter(v => v > 0);
+  const [briefs] = await pool.query('SELECT b.answers FROM briefs b JOIN members m ON m.id=b.member_id WHERE m.family_id=?', [fid]);
+  const saidVar = briefs.some(b => ['varia', 'mista'].includes(parseJSON(b.answers).renda));
+  const spread = ins.length >= 3 ? (Math.max(...ins) - Math.min(...ins)) / (avg(ins.map(v => ({ v })), 'v') || 1) : 0;
+  const variable = saidVar || spread > 0.25;
+  const refIncome = ins.length ? (variable ? Math.min(...ins) : avg(ins.map(v => ({ v })), 'v')) : +s.entrou;
+  const sobra = avg(last3, 'entrou') - avg(last3, 'saiu');
+  const twoBad = last3.length >= 2 && last3.slice(-2).every(m => +m.saiu > +m.entrou);
+  const days = first.d ? Math.floor((Date.parse(today()) - Date.parse(first.d)) / 864e5) : 0;
+
+  let stage, reason;
+  if (!first.n || days < 30 || !custo) { stage = 0; reason = 'Com mais algumas semanas de lançamentos o Tindin entende o momento de vocês.'; }
+  else if (s.previsto < 0) { stage = 1; reason = 'O previsto para o fim do mês está negativo.'; }
+  else if (saldo < custo / 4) { stage = 1; reason = `O saldo cobre ${Math.max(0, Math.round(reserve * 30))} dias dos gastos essenciais.`; }
+  else if (twoBad) { stage = 1; reason = 'Nos últimos 2 meses saiu mais do que entrou.'; }
+  else if (reserve < 1) { stage = 2; reason = `A reserva cobre ${Math.round(reserve * 30)} dias dos gastos essenciais.`; }
+  else if (reserve < 3) { stage = 3; reason = `A reserva cobre ${reserve.toFixed(1).replace('.', ',')} meses do essencial.`; }
+  else if (reserve < 6 || sobra <= 0) { stage = 4; reason = `${reserve.toFixed(1).replace('.', ',')} meses de reserva. Hora de planejar os sonhos.`; }
+  else { stage = 5; reason = `${Math.floor(reserve)} meses de reserva e sobra todo mês.`; }
+  // quanto falta para a próxima etapa (pela reserva)
+  const nextAt = stage >= 1 && stage <= 4 ? RESERVE_STEPS[stage - 1] * custo : null;
+  const next = nextAt && nextAt > saldo ? { stage: stage + 1, label: STAGES[stage + 1], missing: money(nextAt - saldo) } : null;
+  // posição na barra da jornada (0 a 5, com a fração dentro da etapa)
+  const lo = [0, 0, 0.25, 1, 3, 6][stage] || 0, hi = [0, 0.25, 1, 3, 6, 12][stage] || 1;
+  const pos = stage === 0 ? 0 : Math.min(5, stage - 1 + Math.max(0, Math.min(1, (reserve - lo) / (hi - lo || 1))));
+  const reserveTarget = custo * (variable ? 12 : 6);
+  const goals = [
+    { k: 'reserva', name: 'Reserva de emergência', target: money(reserveTarget), current: money(Math.max(0, saldo)),
+      why: `${variable ? '12' : '6'} meses do custo de vida essencial (${brl(custo)} por mês)${variable ? ', porque a renda varia' : ''}. Não é o salário: é quanto vocês precisam para viver.` },
+    { k: 'guardar', name: 'Guardar deste mês', target: money(d.boxes.guardar?.goal || 0), current: money(d.boxes.guardar?.used || 0),
+      why: 'A caixinha Guardar do acordo do mês (o "20" da regra 50/30/20).' },
+    { k: 'liberdade', name: 'Liberdade financeira', target: money(custo * 300), current: money(Math.max(0, saldo)),
+      why: 'Custo de vida × 300: o valor que, rendendo 4% ao ano acima da inflação, paga o mês sem trabalhar. A conta "salário × 93" é a versão otimista, que só fecha com juros altos e sem descontar inflação nem imposto.' },
+  ].map(g => ({ ...g, pct: g.target ? Math.min(100, Math.round(g.current / g.target * 1000) / 10) : 0 }));
+  return { stage, label: STAGES[stage], reason, reserveDays: Math.round(reserve * 30), custo: money(custo), saldo: money(saldo),
+    next, pos: Math.round(pos * 100) / 100, variable, refIncome: money(refIncome), goals, sobra: money(sobra) };
+}
+// resumo curto da etapa para os prompts da IA (conselhos e conversa)
+const momentBrief = async (fid) => { const mo = await momentOf(fid);
+  return { etapa: mo.stage, nome: mo.label, motivo: mo.reason, dias_de_reserva: mo.reserveDays, custo_de_vida_mensal: mo.custo, renda_variavel: mo.variable }; };
+const TIPS = require('./tips');
+const weekKey = () => { const d = new Date(Date.parse(today())); const j = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return `${d.getUTCFullYear()}-${String(Math.ceil(((d - j) / 864e5 + j.getUTCDay() + 1) / 7)).padStart(2, '0')}`; };
+async function tipsFor(fid, mid, mo) {
+  const [marks] = await pool.query('SELECT tip_id FROM tip_marks WHERE family_id=?', [fid]);
+  const done = new Set(marks.map(m => m.tip_id));
+  const [subs] = await pool.query(`SELECT DISTINCT description FROM txs WHERE family_id=? AND type='out' AND (open_end=1 OR (group_id IS NOT NULL AND group_total IS NULL)) LIMIT 12`, [fid]);
+  const ym = today().slice(0, 7);
+  const [[leak]] = await pool.query(`SELECT c.name, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
+    WHERE t.family_id=? AND t.type='out' AND c.box<>'guardar' AND t.date >= ? AND t.date < ? GROUP BY c.id,c.name ORDER BY v DESC LIMIT 1`, [fid, `${ym}-01`, addMonths(`${ym}-01`, 1)]);
+  const [[mine]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [mid]);
+  const a = parseJSON(mine?.answers), [[inc]] = await pool.query("SELECT COUNT(*) n FROM txs WHERE family_id=? AND type='in'", [fid]);
+  const accs = await accountsOf(fid);
+  const data = { stage: mo.stage, subs: subs.map(x => x.description), leak: leak ? { name: leak.name, v: +leak.v } : null,
+    variable: mo.variable, refIncome: mo.refIncome, hasIncome: +inc.n > 0, noBalance: !accs.some(x => +x.initial), briefDone: Object.keys(a).length >= 10, dream: a.sonho ? String(a.sonho).slice(0, 60) : '' };
+  const val = (v) => typeof v === 'function' ? v(data) : v;
+  // alterna as categorias (uma de cada antes de repetir), para a faixa não ficar só com um assunto
+  const ok = TIPS.filter(t => t.stages.includes(mo.stage) && !done.has(t.id) && (!t.when || t.when(data)));
+  const byCat = {}; ok.forEach(t => (byCat[t.cat] ||= []).push(t));
+  const mixed = []; for (let i = 0; mixed.length < ok.length; i++) Object.values(byCat).forEach(l => l[i] && mixed.push(l[i]));
+  return mixed.slice(0, 6).map(t => ({ id: t.id, cat: t.cat, title: val(t.title), text: val(t.text), steps: t.steps, link: t.link || null, action: t.action || null }));
+}
+app.get('/api/moment', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, m = await me(req), mo = await momentOf(fid);
+  const tips = await tipsFor(fid, m.id, mo);
+  // recado semanal da IA (só com chave): um por pessoa por semana
+  let note = null;
+  if (ai.enabled()) {
+    const wk = weekKey(), [[n]] = await pool.query('SELECT text FROM weekly_notes WHERE member_id=? AND week=?', [m.id, wk]);
+    if (n) note = n.text;
+    else {
+      try {
+        note = await ai.weeklyNote({ person: { name: m.name, style: m.style, about: m.about, profile: (await profileNote(m.id)).note }, moment: mo, tips: tips.map(t => t.title) });
+        await pool.query('INSERT IGNORE INTO weekly_notes (member_id,week,text) VALUES (?,?,?)', [m.id, wk, note]);
+      } catch (e) { console.error(e.message); }
+    }
+  }
+  // recado do par ainda não lido
+  const [[msg]] = await pool.query(`SELECT g.text, mm.name FROM messages g JOIN members mm ON mm.id=g.from_member
+    WHERE g.to_member=? AND g.seen=0 ORDER BY g.id DESC LIMIT 1`, [m.id]);
+  res.json({ ...mo, tips, note, recado: msg ? { from: msg.name, text: msg.text } : null });
+}));
+app.post('/api/tips/:id', auth, wrap(async (req, res) => {
+  const id = String(req.params.id).slice(0, 40), status = req.body.status === 'nao' ? 'nao' : 'feito';
+  if (!TIPS.some(t => t.id === id)) throw bad('Dica não encontrada', 404);
+  await pool.query('INSERT INTO tip_marks (family_id,tip_id,member_id,status) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),member_id=VALUES(member_id)',
+    [req.session.fid, id, req.session.mid, status]);
+  res.json({ ok: true });
+}));
+
 // ---- Pergunte ao Tindin (IA) ----
 async function askContext(m) {
   const ym = today().slice(0, 7), d = await monthData(m.family_id, ym);
@@ -775,7 +883,7 @@ async function askContext(m) {
   const bal = await accountsOf(m.family_id);
   return {
     person: { name: m.name, style: m.style, about: m.about, profile: (await profileNote(m.id)).note }, home: fam?.about || null, txCount: +cnt.n,
-    data: { hoje: today(), mes: { nome: MES[+ym.slice(5) - 1], ...d.summary }, caixinhas: d.boxes, gastos_por_categoria: cats.map(c => ({ ...c, v: money(c.v) })),
+    data: { hoje: today(), momento: await momentBrief(m.family_id), mes: { nome: MES[+ym.slice(5) - 1], ...d.summary }, caixinhas: d.boxes, gastos_por_categoria: cats.map(c => ({ ...c, v: money(c.v) })),
       contas: bal.map(a => ({ nome: a.name, saldo: a.balance })), ultimos_lancamentos: recent, total_contas: accs.length },
   };
 }

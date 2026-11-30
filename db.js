@@ -59,6 +59,14 @@ const SCHEMA = [
   member_id INT PRIMARY KEY, mode VARCHAR(12) NOT NULL DEFAULT 'ciclo', last_start DATE NULL, cycle_len TINYINT NULL,
   pms TINYINT NOT NULL DEFAULT 0, share_sensitive TINYINT NOT NULL DEFAULT 0, consent_at DATETIME NOT NULL,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)`,
+// Dicas da tela inicial que a família já marcou ("já fiz" / "não serve")
+`CREATE TABLE IF NOT EXISTS tip_marks (
+  family_id INT NOT NULL, tip_id VARCHAR(40) NOT NULL, member_id INT NOT NULL, status VARCHAR(10) NOT NULL,
+  at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (family_id, tip_id))`,
+// Recado semanal da IA para cada pessoa (gerado uma vez por semana para não gastar a IA a cada abertura)
+`CREATE TABLE IF NOT EXISTS weekly_notes (
+  member_id INT NOT NULL, week CHAR(8) NOT NULL, text TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (member_id, week))`,
 // Recados do casal pela IA: "original" só quem escreveu vê; "text" é o que chega para o outro (no jeito dele)
 `CREATE TABLE IF NOT EXISTS messages (
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, from_member INT NOT NULL, to_member INT NOT NULL,
