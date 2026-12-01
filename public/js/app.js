@@ -414,11 +414,15 @@ async function openBill(id) {
     <div class="det-head out"><div class="emo">${ic('receipt')}</div><div class="val num">- ${brl(total)}</div>
       <p>${b.items.length} compras${b.account ? ' · ' + esc(b.account) : ''}${b.due ? ' · vence ' + shortDate(b.due) : ''}</p></div>
     <button class="switch bill-paid ${b.items.every(t => t.paid) ? 'on' : ''}" id="bPaid"><div>Fatura paga<small id="bPaidT"></small></div><i></i></button>
+    <p style="text-align:center;margin:6px 0;font-size:12px;opacity:.7">Toque numa compra para trocar a categoria</p>
     <div class="bill-groups">${list.map(g => `<div class="card list bill-g">
       <div class="bill-gh"><span class="ti tn-${tone(g.t.box, g.t.type)}">${emo(g.t.cat_emoji || 'h:Tag01')}</span><b>${esc(g.t.cat || 'Sem categoria')}</b><span class="num">${brl(g.sum)}</span></div>
       ${g.items.map((t, i) => txRow(t, i)).join('')}</div>`).join('')}</div>
     <div class="btns" id="bBtns"><button class="btn ghost" id="bRen">${ic('edit')} Renomear</button><button class="btn danger" id="bDel">${ic('trash')} Apagar fatura</button></div>`);
-  bindRows(el); // tocar numa compra abre ela (dá para trocar a categoria)
+  bindRows(el);
+  // tocar numa compra abre direto a edição (trocar categoria, nome, valor); ao salvar, a fatura se refaz
+  $$('.tx', el).forEach(r => r.onclick = () => { const t = b.items.find(x => x.id === +r.dataset.id); if (t) { Sound.play('tap'); txForm(t); } });
+  S.bill = { el, re: () => { S.bill = null; close(); openBill(id); } };
   // um toque marca todas as compras da fatura como pagas (ou volta para "a pagar")
   const paidT = () => {
     const n = b.items.filter(t => !t.paid).length;
@@ -890,7 +894,7 @@ async function openTx(id, opts = {}) {
     $('#dl1', el).onclick = () => del(); $('#dlN', el).onclick = () => del('?scope=next');
   };
 }
-const refresh = () => { if (S.tab === 'home') loadMonth(); };
+const refresh = () => { if (S.tab === 'home') loadMonth(); if (S.bill?.el.isConnected) S.bill.re(); };
 
 // ---------- Nota fiscal ----------
 function shrink(file, max = 1600) {

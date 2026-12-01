@@ -127,8 +127,8 @@ async function profileSheet() {
       <small>Suas respostas são só suas. ${esc(pname)} só vê "como falar com você" se você ligar a opção acima.</small></div>
     <button class="btn ghost" id="pfEdit">${ic('edit')} Revisar respostas</button></div>`);
   $('#pfShare', el)?.addEventListener('click', async (e) => {
-    const on = !e.currentTarget.classList.contains('on');
-    try { await api('/api/brief/share', { method: 'PUT', body: { share: on } }); e.currentTarget.classList.toggle('on', on); Sound.play('tap');
+    const sw = e.currentTarget, on = !sw.classList.contains("on");
+    try { await api('/api/brief/share', { method: 'PUT', body: { share: on } }); sw.classList.toggle("on", on); Sound.play("tap");
       toast(on ? `${ic('heart')} ${esc(pname)} já pode ver como falar com você` : 'Pronto, só você vê'); } catch (err) { oops(err); }
   });
   $('#pfEdit', el).onclick = () => { close(); setTimeout(() => briefSheet(-1), 250); };
