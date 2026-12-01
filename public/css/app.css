@@ -918,3 +918,11 @@ a.btn { text-decoration: none; }
 
 .bill-date { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; margin: 8px 0; background: #fff; border-radius: 16px; box-shadow: var(--shadow); font-weight: 800; font-size: 14px; }
 .bill-date input, .bill-head input[type=date] { font: inherit; font-weight: 800; border: 0; background: transparent; color: inherit; min-width: 0; }
+/* 3 botões (Saiu / Entrou / Transf.) */
+.seg.three { grid-template-columns: 1fr 1fr 1fr; }
+.seg.three::before { width: calc(33.333% - 3.4px); }
+.seg.three.in::before { transform: translateX(100%); }
+.seg.three.xfer::before { transform: translateX(200%); background: var(--sky-l, #e6f1ff); }
+/* teclado aberto: a janela usa só a parte visível da tela */
+.sheet-bg { inset: auto; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); }
+.sheet { max-height: min(92dvh, calc(var(--vvh, 100dvh) - 12px)); }

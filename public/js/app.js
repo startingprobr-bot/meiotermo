@@ -120,6 +120,16 @@ function sheet(html, { onClose } = {}) {
   sh.addEventListener('touchend', (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 110) close(); else sh.style.transform = ''; y0 = null; });
   return { el: sh, close };
 }
+// Teclado aberto: as janelas passam a usar só a parte visível da tela (o botão de lançar fica acima do teclado)
+if (window.visualViewport) {
+  const vv = window.visualViewport, fit = () => {
+    const kb = window.innerHeight - vv.height - vv.offsetTop > 80 || vv.height < window.innerHeight - 80;
+    document.documentElement.style.setProperty('--vvh', kb ? vv.height + 'px' : '100dvh');
+    document.documentElement.style.setProperty('--vvt', kb ? vv.offsetTop + 'px' : '0px');
+    if (kb) setTimeout(() => document.activeElement?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }), 80);
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+}
 const closeBtn = `<button class="icon-btn" data-close aria-label="Fechar">${ic('x')}</button>`;
 
 // ---------- Entrada ----------
@@ -653,11 +663,13 @@ function transferSheet() {
   const def = defaultAccount(), other = S.accounts.find(a => a.id !== def);
   const f = { from: def, to: other.id, cents: 0, date: todayStr() };
   const { el, close } = sheet(`<div class="txf"><h2>Transferir entre contas${closeBtn}</h2>
+    <div class="seg three xfer" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button><button data-t="xfer" class="on">${ic('repeat')} Transf.</button></div>
     <div class="amount out" id="amt"><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <div class="frow-t"><span>Sai de</span></div><div id="fromD"></div>
     <div class="frow-t"><span>Vai para</span></div><div id="toD"></div>
     <div class="chips dates-c" id="dates"></div>
     <div class="save-bar"><button class="btn out" id="save">${ic('repeat')} Transferir</button></div></div>`);
+  $$('#seg [data-t="out"], #seg [data-t="in"]', el).forEach(b => b.onclick = () => { Sound.play('pop'); close(); setTimeout(() => txForm(null, { type: b.dataset.t }), 230); });
   const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); }; fmt();
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
@@ -693,7 +705,7 @@ function txForm(t = null, preset = {}) {
   const snap = () => ({ ...f, description: $('#desc', el)?.value ?? f.description, n: +$('#n', el)?.value || f.n });
   const { el, close } = sheet(`<div class="txf"><h2>${t ? 'Editar lançamento' : receipt ? 'Lançar a nota' : 'Novo lançamento'}${closeBtn}</h2>
     ${draft ? `<div class="draft-note">${ic('clock')} <span class="grow">Continuando de onde parou</span><button id="drX">Começar do zero</button></div>` : ''}
-    <div class="seg ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button></div>
+    <div class="seg${t ? '' : ' three'} ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button>${t ? '' : `<button data-t="xfer">${ic('repeat')} Transf.</button>`}</div>
     <div class="amount ${f.type}" id="amt"><small id="amtT" class="hide">valor de cada parcela</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <input id="desc" class="desc" maxlength="120" placeholder="O que foi? Ex.: Feira do sábado" aria-label="O que foi?" value="${esc(f.description)}">
     <div class="frow-t"><span>Categoria</span><small id="sugT"></small></div>
@@ -707,7 +719,7 @@ function txForm(t = null, preset = {}) {
     <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
     ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
     <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
-    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota</button><button id="billX">${ic('receipt')} Fatura do cartão</button><button id="impX">${ic('download')} Extrato</button><button id="xfX">${ic('repeat')} Transferir</button></div>`}</div></div>`,
+    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota</button><button id="billX">${ic('receipt')} Fatura do cartão</button><button id="impX">${ic('download')} Extrato</button></div>`}</div></div>`,
   { onClose: () => { // fechou sem lançar: guarda o que já tinha preenchido
     if (!isNew || saved) return;
     const s = snap();
@@ -717,7 +729,7 @@ function txForm(t = null, preset = {}) {
   $('#drX', el)?.addEventListener('click', () => { localStorage.removeItem(DRAFT); saved = true; close(); setTimeout(() => txForm(), 260); });
   const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); };
   const paint = () => {
-    $('#seg', el).className = `seg ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
+    $('#seg', el).className = `seg${t ? '' : ' three'} ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
     $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
     catDD.setItems(catItems([f.type])); f.category_id = catDD.get();
     $('#paidT', el).textContent = f.paid ? (f.type === 'in' ? 'O dinheiro já caiu' : 'Já saiu da conta') : (f.type === 'in' ? 'Ainda vai entrar' : 'Fica em "a pagar"');
@@ -749,14 +761,15 @@ function txForm(t = null, preset = {}) {
       } catch { /* sem sugestão, tudo bem */ }
     }, 450);
   };
-  $$('#seg button', el).forEach(b => b.onclick = () => { if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); if (!manual) sugT(''); paint(); });
+  $$('#seg button', el).forEach(b => b.onclick = () => {
+    if (b.dataset.t === 'xfer') { Sound.play('pop'); close(); setTimeout(transferSheet, 230); return; } // 3º botão: tela de transferência
+    if (f.type === b.dataset.t) return; f.type = b.dataset.t; Sound.play('pop'); vibrate(8); if (!manual) sugT(''); paint(); });
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); repT(); };
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   $('#billX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); billSheet(); });
-  $('#xfX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); setTimeout(transferSheet, 230); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
   // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total.
