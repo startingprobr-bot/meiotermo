@@ -821,14 +821,23 @@ async function tipCard(txId) {
 
 // ---------- Detalhe ----------
 const KIND = { essencial: 'Essencial', conveniencia: 'Conveniência', mimo: 'Mimos' };
-function receiptHtml(r) {
+function receiptHtml(r, edit) {
   const tot = { essencial: 0, conveniencia: 0, mimo: 0 };
   r.items.forEach(i => tot[i.kind] = (tot[i.kind] || 0) + i.price);
   const all = Object.values(tot).reduce((a, b) => a + b, 0) || 1;
   return `<div class="section-t" style="margin-bottom:8px"><h3>${ic('receipt')} ${esc(r.store || 'Nota')}</h3><span style="color:var(--muted);font-weight:800;font-size:13px">${r.items.length} itens</span></div>
     <div class="card receipt"><div class="mix">${Object.keys(KIND).map(k => `<i class="${k}" style="width:${tot[k] / all * 100}%"></i>`).join('')}</div>
     <div class="legend">${Object.entries(KIND).map(([k, n]) => `<span><i class="kdot ${k}"></i>${n} ${brl(tot[k])}</span>`).join('')}</div>
-    <div style="margin-top:8px">${r.items.map(i => `<div class="it"><div class="n"><i class="kdot ${i.kind}"></i><b>${i.qty > 1 ? i.qty + '× ' : ''}${esc(i.name)}</b></div><span class="p num">${brl(i.price)}</span></div>`).join('')}</div></div>`;
+    ${edit ? '<p class="hint" style="margin:8px 0 0;font-size:12px;opacity:.7">Toque num item para trocar: Essencial, Conveniência ou Mimo</p>' : ''}
+    <div style="margin-top:8px">${r.items.map((i, k) => `<${edit ? 'button' : 'div'} class="it" data-k="${k}"><div class="n"><i class="kdot ${i.kind}"></i><b>${i.qty > 1 ? i.qty + '× ' : ''}${esc(i.name)}</b>${edit ? `<small class="kpill">${KIND[i.kind] || ''}</small>` : ''}</div><span class="p num">${brl(i.price)}</span></${edit ? 'button' : 'div'}>`).join('')}</div></div>`;
+}
+// Toque num item da nota: passa para a próxima classificação (Essencial → Conveniência → Mimo)
+function bindItems(root, r, onChange) {
+  $$('.receipt .it[data-k]', root).forEach(b => b.onclick = async () => {
+    const i = r.items[+b.dataset.k], ks = Object.keys(KIND);
+    const old = i.kind; i.kind = ks[(ks.indexOf(i.kind) + 1) % ks.length]; Sound.play('tap'); vibrate(6);
+    try { await onChange(+b.dataset.k, i.kind); } catch (e) { i.kind = old; oops(e); }
+  });
 }
 // Quanto de uma nota de mercado conta no Viver: mimos sempre; conveniência nada, metade ou tudo (mesma conta do servidor)
 const CONV = { essencial: 0, meio: 0.5, viver: 1 };
@@ -857,7 +866,7 @@ async function openTx(id, opts = {}) {
     <div class="det-head ${t.type}"><div class="emo">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}</div>
       <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div><p>${esc(t.description)}</p></div>
     <div id="adv"></div>
-    ${t.receipt ? receiptHtml(t.receipt) + (t.type === 'out' ? splitHtml(t.receipt.items, t.receipt.conv) : '') : ''}
+    ${t.receipt ? `<div id="rcHost">${receiptHtml(t.receipt, true)}</div><div id="spHost">${t.type === 'out' ? splitHtml(t.receipt.items, t.receipt.conv) : ''}</div>` : ''}
     <div class="card kv">
       <div><span>Quem lançou</span><b>${esc(who.emoji)} ${esc(who.name)}</b></div>
       <div><span>Data</span><b>${dayLabel(t.date)} · ${shortDate(t.date)}</b></div>
@@ -867,9 +876,16 @@ async function openTx(id, opts = {}) {
       <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
     </div>
     <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);
-  if (t.receipt) bindSplit(el, t.receipt.items, async (conv) => {
-    try { await api(`/api/tx/${id}/split`, { method: 'PATCH', body: { conv } }); refresh(); } catch (e) { oops(e); }
-  });
+  if (t.receipt) {
+    const onConv = async (conv) => { try { await api(`/api/tx/${id}/split`, { method: 'PATCH', body: { conv } }); t.receipt.conv = conv; refresh(); } catch (e) { oops(e); } };
+    const paint = () => {
+      $('#rcHost', el).innerHTML = receiptHtml(t.receipt, true);
+      if (t.type === 'out') $('#spHost', el).innerHTML = splitHtml(t.receipt.items, t.receipt.conv);
+      bindSplit(el, t.receipt.items, onConv); bindItems(el, t.receipt, onItem);
+    };
+    const onItem = async (k, kind) => { await api(`/api/tx/${id}/item`, { method: 'PATCH', body: { k, kind } }); paint(); refresh(); };
+    paint();
+  }
   const adv = $('#adv', el);
   const ask = async () => {
     adv.innerHTML = `<div class="advice">${thinking}</div>`;
@@ -922,12 +938,13 @@ async function scanReceipt(file) {
     const cat = S.categories.find(c => c.kind === 'out' && c.name.toLowerCase() === String(r.category).toLowerCase()) || S.categories.find(c => c.name === 'Mercado');
     el.innerHTML = `<div class="grab"></div><h2>Achei ${r.items.length} itens${closeBtn}</h2>
       <div class="det-head out"><div class="emo">${emo(cat?.emoji || 'h:Invoice01')}</div><div class="val num">- ${brl(r.total)}</div><p>${esc(r.store)}${r.date ? ' · ' + shortDate(r.date) : ''}</p></div>
-      ${receiptHtml(r)}
-      ${splitHtml(r.items, 'meio')}
+      <div id="rcHost">${receiptHtml(r, true)}</div>
+      <div id="spHost">${splitHtml(r.items, 'meio')}</div>
       <button class="btn out" id="go">${ic('receipt')} Lançar ${brl(r.total)}</button>
       <p class="hint">Vira um lançamento só. Os itens ficam guardados lá dentro, com um conselho só seu.</p>`;
     let conv = 'meio';
-    bindSplit(el, r.items, (c) => { conv = c; });
+    const paint = () => { $('#rcHost', el).innerHTML = receiptHtml(r, true); $('#spHost', el).innerHTML = splitHtml(r.items, conv); bindSplit(el, r.items, (c) => { conv = c; }); bindItems(el, r, () => paint()); };
+    paint();
     $('#go', el).onclick = () => {
       close();
       setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items, conv } }), 230);

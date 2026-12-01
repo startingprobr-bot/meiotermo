@@ -467,6 +467,21 @@ app.patch('/api/tx/:id/split', auth, wrap(async (req, res) => {
   await pool.query('UPDATE txs SET viver_part=? WHERE id=?', [v, t.id]);
   res.json({ viver_part: v, conv });
 }));
+// corrigir a classificação de um item da nota (essencial | conveniencia | mimo)
+app.patch('/api/tx/:id/item', auth, wrap(async (req, res) => {
+  const t = await ownTx(req);
+  if (!t.receipt_id) throw bad('Esse lançamento não tem nota');
+  const { k, kind } = req.body;
+  if (!['essencial', 'conveniencia', 'mimo'].includes(kind)) throw bad('Classificação inválida');
+  const [[r]] = await pool.query('SELECT items,conv FROM receipts WHERE id=?', [t.receipt_id]);
+  const items = JSON.parse(r.items);
+  if (!items[k]) throw bad('Item não encontrado');
+  items[k].kind = kind;
+  const v = viverPart(items, r.conv || 'meio', t.amount);
+  await pool.query('UPDATE receipts SET items=? WHERE id=?', [JSON.stringify(items), t.receipt_id]);
+  await pool.query('UPDATE txs SET viver_part=? WHERE id=?', [v, t.id]);
+  res.json({ viver_part: v });
+}));
 async function ownTx(req) {
   const [[t]] = await pool.query(`${TX_SELECT} WHERE t.id=? AND t.family_id=?`, [req.params.id, req.session.fid]);
   if (!t) throw bad('Lançamento não encontrado', 404);
