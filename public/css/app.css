@@ -906,3 +906,12 @@ a.btn { text-decoration: none; }
 
 .receipt button.it { width: 100%; background: none; border: 0; border-bottom: 1.5px dashed var(--line); font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .kpill { font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 99px; background: var(--line); color: var(--muted); flex: none; }
+
+.tx.xfer .emo { background: var(--sky-l, #e6f1ff); }
+.tx.xfer .val { color: var(--muted); }
+.fut { margin-bottom: 12px; }
+.fut-h { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; font: inherit; color: inherit; text-align: left; }
+.fut-h .grow { display: flex; flex-direction: column; min-width: 0; }
+.fut-h small { color: var(--muted); font-weight: 700; }
+.fut-h .chev { font-style: normal; font-size: 22px; transition: transform .25s; }
+.fut-h .chev.open { transform: rotate(90deg); }

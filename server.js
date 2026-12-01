@@ -323,7 +323,7 @@ app.post('/api/import', auth, wrap(async (req, res) => {
 
 // ---- Mês: resumo, caixinhas e lançamentos ----
 const TX_SELECT = `SELECT t.id,t.type,t.date,t.amount,t.description,t.paid,t.category_id,t.account_id,t.member_id,t.receipt_id,
-  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part,t.open_end,t.bill_id,bl.name bill_name
+  t.group_id,t.group_idx,t.group_total,c.name cat,c.emoji cat_emoji,c.box,a.name account,t.viver_part,t.open_end,t.bill_id,t.xfer,bl.name bill_name
   FROM txs t LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts a ON a.id=t.account_id LEFT JOIN bills bl ON bl.id=t.bill_id`;
 
 // saldo de cada conta = saldo inicial + o que já foi pago/recebido nela
@@ -338,8 +338,8 @@ async function monthData(fid, ym) {
   const [[s]] = await pool.query(`SELECT
     COALESCE(SUM(CASE WHEN paid=1 THEN IF(type='in',amount,-amount) END),0) saldo,
     COALESCE(SUM(CASE WHEN date<=? THEN IF(type='in',amount,-amount) END),0) previsto,
-    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='in' THEN amount END),0) entrou,
-    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='out' THEN amount END),0) saiu,
+    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='in' AND xfer IS NULL THEN amount END),0) entrou,
+    COALESCE(SUM(CASE WHEN date BETWEEN ? AND ? AND type='out' AND xfer IS NULL THEN amount END),0) saiu,
     COALESCE(SUM(CASE WHEN paid=0 AND date<=? THEN 1 END),0) pendentes
     FROM txs WHERE family_id=?`, [last, first, last, first, last, today(), fid]);
   // saldo inicial das contas entra no saldo e no previsto (não conta como "entrou no mês")
@@ -499,7 +499,9 @@ app.get('/api/tx/:id', auth, wrap(async (req, res) => {
   res.json(t);
 }));
 app.put('/api/tx/:id', auth, wrap(async (req, res) => {
-  const old = await ownTx(req), t = await txInput(req.session.fid, req.body);
+  const old = await ownTx(req);
+  if (old.xfer) throw bad('Transferência não se edita: apague e lance de novo');
+  const t = await txInput(req.session.fid, req.body);
   const sql = 'UPDATE txs SET type=?,amount=?,description=?,category_id=?,account_id=? WHERE ';
   const vals = [t.type, t.amount, t.description, t.category_id, t.account_id];
   if (req.body.scope === 'next' && old.group_id) await pool.query(sql + 'group_id=? AND group_idx>?', [...vals, old.group_id, old.group_idx]);
@@ -507,9 +509,26 @@ app.put('/api/tx/:id', auth, wrap(async (req, res) => {
   await pool.query('DELETE FROM advice WHERE tx_id=?', [old.id]); // mudou: conselho novo
   res.json({ ok: true });
 }));
+// Transferência entre contas: duas pontas (sai de uma, entra na outra). Não conta como gasto nem como renda.
+app.post('/api/transfer', auth, wrap(async (req, res) => {
+  const m = await me(req), fid = m.family_id, b = req.body;
+  const amount = Math.round(+b.amount * 100) / 100;
+  if (!(amount > 0)) throw bad('Coloque o valor');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date))) throw bad('Data inválida');
+  const [accs] = await pool.query('SELECT id,name FROM accounts WHERE family_id=? AND active=1 AND id IN (?)', [fid, [+b.from || 0, +b.to || 0]]);
+  const from = accs.find(a => a.id === +b.from), to = accs.find(a => a.id === +b.to);
+  if (!from || !to) throw bad('Escolha as duas contas');
+  if (from.id === to.id) throw bad('Escolha contas diferentes');
+  const x = crypto.randomBytes(6).toString('hex'), paid = b.date <= today() ? 1 : 0;
+  const q = 'INSERT INTO txs (family_id,member_id,type,date,amount,description,account_id,paid,xfer) VALUES (?,?,?,?,?,?,?,?,?)';
+  await pool.query(q, [fid, m.id, 'out', b.date, amount, `Transferência para ${to.name}`.slice(0, 120), from.id, paid, x]);
+  await pool.query(q, [fid, m.id, 'in', b.date, amount, `Transferência de ${from.name}`.slice(0, 120), to.id, paid, x]);
+  res.json({ ok: true });
+}));
 app.patch('/api/tx/:id/paid', auth, wrap(async (req, res) => {
   const t = await ownTx(req);
-  await pool.query('UPDATE txs SET paid=? WHERE id=?', [t.paid ? 0 : 1, t.id]);
+  if (t.xfer) await pool.query('UPDATE txs SET paid=? WHERE family_id=? AND xfer=?', [t.paid ? 0 : 1, req.session.fid, t.xfer]);
+  else await pool.query('UPDATE txs SET paid=? WHERE id=?', [t.paid ? 0 : 1, t.id]);
   res.json({ paid: !t.paid });
 }));
 // Ajustes em massa: mudar data, conta, categoria, situação ou apagar vários de uma vez
@@ -518,8 +537,12 @@ app.post('/api/tx/bulk', auth, wrap(async (req, res) => {
   const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Boolean).slice(0, 1000);
   if (!ids.length) throw bad('Escolha pelo menos um lançamento');
   const [rows] = await pool.query('SELECT id,receipt_id,group_id,group_idx FROM txs WHERE family_id=? AND id IN (?)', [fid, ids]);
-  const own = rows.map(r => r.id);
+  let own = rows.map(r => r.id);
   if (!own.length) throw bad('Lançamentos não encontrados');
+  if (action === 'delete') { // transferência: apaga as duas pontas
+    const [px] = await pool.query('SELECT id FROM txs WHERE family_id=? AND xfer IN (SELECT xfer FROM (SELECT xfer FROM txs WHERE id IN (?) AND xfer IS NOT NULL) q)', [fid, own]);
+    own = [...new Set([...own, ...px.map(r => r.id)])];
+  }
   let n = own.length;
   if (action === 'delete') {
     // apagou o último de uma série "sem fim": a série para (senão o servidor recriaria)
@@ -536,12 +559,12 @@ app.post('/api/tx/bulk', auth, wrap(async (req, res) => {
   } else if (action === 'account') {
     const [[a]] = await pool.query('SELECT id FROM accounts WHERE id=? AND family_id=?', [+value || 0, fid]);
     if (!a) throw bad('Conta não encontrada');
-    await pool.query('UPDATE txs SET account_id=? WHERE id IN (?)', [a.id, own]);
+    await pool.query('UPDATE txs SET account_id=? WHERE id IN (?) AND xfer IS NULL', [a.id, own]);
   } else if (action === 'category') {
     const [[c]] = await pool.query('SELECT id,kind FROM categories WHERE id=? AND family_id=?', [+value || 0, fid]);
     if (!c) throw bad('Categoria não encontrada');
     // categoria de saída só vale para saídas (e de entrada só para entradas)
-    const [r] = await pool.query('UPDATE txs SET category_id=? WHERE id IN (?) AND type=?', [c.id, own, c.kind]);
+    const [r] = await pool.query('UPDATE txs SET category_id=? WHERE id IN (?) AND type=? AND xfer IS NULL', [c.id, own, c.kind]);
     n = r.affectedRows;
     await pool.query('DELETE FROM advice WHERE tx_id IN (?)', [own]);
   } else if (action === 'paid') {
@@ -551,6 +574,11 @@ app.post('/api/tx/bulk', auth, wrap(async (req, res) => {
 }));
 app.delete('/api/tx/:id', auth, wrap(async (req, res) => {
   const t = await ownTx(req);
+  if (t.xfer) { // transferência: apaga as duas pontas
+    const [px] = await pool.query('SELECT id FROM txs WHERE family_id=? AND xfer=?', [req.session.fid, t.xfer]);
+    await pool.query('DELETE FROM txs WHERE id IN (?)', [px.map(r => r.id)]);
+    return res.json({ ok: true, removed: px.length });
+  }
   const ids = req.query.scope === 'next' && t.group_id
     ? (await pool.query('SELECT id FROM txs WHERE group_id=? AND group_idx>=?', [t.group_id, t.group_idx]))[0].map(r => r.id) : [t.id];
   if (t.group_id && (ids.length > 1 || t.open_end)) { // "esta e as próximas" (ou o último): série sem fim para
@@ -683,7 +711,7 @@ app.get('/api/stats', auth, wrap(async (req, res) => {
     FROM txs t LEFT JOIN categories c ON c.id=t.category_id WHERE t.family_id=? AND t.type='out' AND t.date BETWEEN ? AND ?
     GROUP BY c.id, c.name, c.emoji, c.box ORDER BY v DESC`, [fid, first, last]);
   const [months] = await pool.query(`SELECT DATE_FORMAT(date,'%Y-%m') ym, SUM(IF(type='in',amount,0)) entrou, SUM(IF(type='out',amount,0)) saiu
-    FROM txs WHERE family_id=? AND date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start, last]);
+    FROM txs WHERE family_id=? AND xfer IS NULL AND date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start, last]);
   const all = Array.from({ length: 6 }, (_, i) => addMonths(start, i).slice(0, 7))
     .map(k => { const r = months.find(x => x.ym === k); return { ym: k, entrou: money(r?.entrou || 0), saiu: money(r?.saiu || 0) }; });
   res.json({ ym, cats: cats.map(c => ({ ...c, v: money(c.v) })), months: all });
@@ -860,7 +888,7 @@ async function momentOf(fid) {
   const [months] = await pool.query(`SELECT DATE_FORMAT(t.date,'%Y-%m') ym, SUM(IF(t.type='in',t.amount,0)) entrou,
     SUM(IF(t.type='out',t.amount,0)) saiu, SUM(IF(t.type='out' AND c.box='essencial',t.amount,0)) essencial
     FROM txs t LEFT JOIN categories c ON c.id=t.category_id
-    WHERE t.family_id=? AND t.paid=1 AND t.date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start6, endPrev]);
+    WHERE t.family_id=? AND t.paid=1 AND t.xfer IS NULL AND t.date BETWEEN ? AND ? GROUP BY ym ORDER BY ym`, [fid, start6, endPrev]);
   const [[first]] = await pool.query('SELECT MIN(date) d, COUNT(*) n FROM txs WHERE family_id=?', [fid]);
   const last3 = months.slice(-3), avg = (arr, k) => arr.length ? arr.reduce((a, m) => a + +m[k], 0) / arr.length : 0;
   // custo de vida = média do Essencial; se ainda não houver, média de tudo que saiu; senão, o que saiu este mês
@@ -917,7 +945,7 @@ async function tipsFor(fid, mid, mo) {
   const [[leak]] = await pool.query(`SELECT c.name, SUM(t.amount) v FROM txs t JOIN categories c ON c.id=t.category_id
     WHERE t.family_id=? AND t.type='out' AND c.box<>'guardar' AND t.date >= ? AND t.date < ? GROUP BY c.id,c.name ORDER BY v DESC LIMIT 1`, [fid, `${ym}-01`, addMonths(`${ym}-01`, 1)]);
   const [[mine]] = await pool.query('SELECT answers FROM briefs WHERE member_id=?', [mid]);
-  const a = parseJSON(mine?.answers), [[inc]] = await pool.query("SELECT COUNT(*) n FROM txs WHERE family_id=? AND type='in'", [fid]);
+  const a = parseJSON(mine?.answers), [[inc]] = await pool.query("SELECT COUNT(*) n FROM txs WHERE family_id=? AND type='in' AND xfer IS NULL", [fid]);
   const accs = await accountsOf(fid);
   const data = { stage: mo.stage, subs: subs.map(x => x.description), leak: leak ? { name: leak.name, v: +leak.v } : null,
     variable: mo.variable, refIncome: mo.refIncome, hasIncome: +inc.n > 0, noBalance: !accs.some(x => +x.initial), briefDone: Object.keys(a).length >= 10, dream: a.sonho ? String(a.sonho).slice(0, 60) : '' };

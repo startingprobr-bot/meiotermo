@@ -90,6 +90,7 @@ const COLUMNS = [
   ['accounts', 'initial', 'DECIMAL(12,2) NOT NULL DEFAULT 0'], // saldo com que a conta começou no Tindin
   ['txs', 'ext_id', 'VARCHAR(64) NULL'],
   ['txs', 'open_end', 'TINYINT NOT NULL DEFAULT 0'], // "todo mês, sem data para acabar": o servidor vai criando os próximos meses
+  ['txs', 'xfer', 'VARCHAR(16) NULL'], // transferência entre contas: as duas pontas (saída + entrada) têm o mesmo código
   ['txs', 'bill_id', 'INT NULL'], // compra que veio de uma fatura de cartão (bills)
   ['txs', 'viver_part', 'DECIMAL(12,2) NULL'], // parte de uma compra de mercado que conta na caixinha Viver (mimos + conveniência escolhida)
   ['receipts', 'conv', 'VARCHAR(10) NULL'], // como a conveniência dessa nota conta: essencial | meio | viver

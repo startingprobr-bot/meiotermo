@@ -393,6 +393,14 @@ function txRow(t, i = 0) {
       ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : t.open_end ? `<span class="tag">${ic('repeat')} todo mês</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
 }
+// Transferência na lista: uma linha só (as duas pontas juntas), sem mexer em gasto nem renda
+function xferRow(g, i = 0) {
+  const o = g.items.find(t => t.type === 'out') || g.items[0], n = g.items.find(t => t.type === 'in');
+  return `<button class="tx xfer ${o.paid ? '' : 'unpaid'}" data-id="${o.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
+    <span class="tick">${ic('check')}</span><div class="emo">${ic('repeat')}</div>
+    <div class="mid"><b>${esc(o.account || '—')} → ${esc(n?.account || '—')}</b><small>Transferência${o.paid ? '' : '<span class="tag wait">agendada</span>'}</small></div>
+    <div class="val num">${brl(o.amount)}</div></button>`;
+}
 // Fatura do cartão na lista: uma linha com os ícones das categorias de dentro
 function billRow(g, i = 0) {
   const total = g.items.reduce((a, t) => a + (t.type === 'in' ? -t.amount : t.amount), 0);
@@ -548,23 +556,42 @@ function renderFeed(txs) {
     $('#startIni').onclick = initialSheet; $('#startImp').onclick = importSheet; $('#startBill').onclick = billSheet;
     return;
   }
+  // O que ainda vai cair (data depois de hoje) fica numa faixa recolhida no topo; embaixo, o que já aconteceu, do mais novo para o mais antigo.
+  const hoje = todayStr(), fut = txs.filter(t => t.date > hoje), now = txs.filter(t => t.date <= hoje);
+  const split = fut.length && now.length;
   const days = {};
-  txs.forEach(t => (days[t.date] ||= []).push(t));
+  (split ? now : txs).forEach(t => (days[t.date] ||= []).push(t));
   let i = 0;
   // compras de uma mesma fatura de cartão viram uma linha só ("Fatura Shopee")
   const grouped = (list) => {
     const out = [], seen = {};
     for (const t of list) {
+      if (t.xfer) { // as duas pontas da transferência viram uma linha
+        const k = 'x' + t.xfer;
+        if (!seen[k]) out.push(seen[k] = { xfer: t.xfer, items: [] });
+        seen[k].items.push(t); continue;
+      }
       if (!t.bill_id) { out.push(t); continue; }
       if (!seen[t.bill_id]) out.push(seen[t.bill_id] = { bill: t.bill_id, name: t.bill_name, items: [] });
       seen[t.bill_id].items.push(t);
     }
     return out;
   };
-  $('#feed').innerHTML = `<div class="card list">${Object.entries(days).map(([d, list]) => {
-    const net = list.reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0);
-    return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${grouped(list).map(x => x.bill ? billRow(x, i++) : txRow(x, i++)).join('')}`;
-  }).join('')}</div>`;
+  const one = (x) => x.bill ? billRow(x, i++) : x.xfer ? xferRow(x, i++) : txRow(x, i++);
+  const dayNet = (list) => list.filter(t => !t.xfer).reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0);
+  const dayHtml = (entries) => entries.map(([d, list]) => {
+    const net = dayNet(list);
+    return `<div class="day"><span>${dayLabel(d)}</span><span class="num">${net >= 0 ? '+' : ''}${brl(net)}</span></div>${grouped(list).map(one).join('')}`;
+  }).join('');
+  let futHtml = '';
+  if (split) {
+    const fd = {}; [...fut].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).forEach(t => (fd[t.date] ||= []).push(t));
+    const net = dayNet(fut), open = !!S.futOpen;
+    futHtml = `<div class="card list fut"><button class="fut-h" id="futH">${ic('clock')}<span class="grow"><b>Ainda vão cair</b><small>${fut.filter(t => !t.xfer).length} lançamentos · ${net >= 0 ? '+' : ''}${brl(net)}</small></span><i class="chev ${open ? 'open' : ''}">›</i></button>
+      <div class="fut-b ${open ? '' : 'hide'}">${dayHtml(Object.entries(fd))}</div></div>`;
+  }
+  $('#feed').innerHTML = `${futHtml}<div class="card list">${dayHtml(Object.entries(days))}</div>`;
+  $('#futH')?.addEventListener('click', () => { S.futOpen = !S.futOpen; Sound.play('tap'); $('.fut-b', $('#feed')).classList.toggle('hide', !S.futOpen); $('.chev', $('#feed')).classList.toggle('open', S.futOpen); });
   bindRows($('#feed'));
   if (S.sel) { S.sel = new Set([...S.sel].filter(id => txs.some(t => t.id === id))); paintSelect(); }
 }
@@ -615,6 +642,37 @@ function defaultAccount() {
 const DRAFT = 'mt-draft';
 const readDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT)); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch { return null; } };
 
+// Transferência: de uma conta para outra, valor e data. Não conta como gasto nem como renda.
+function transferSheet() {
+  if (S.accounts.length < 2) return toast('Para transferir, cadastre pelo menos 2 contas');
+  const def = defaultAccount(), other = S.accounts.find(a => a.id !== def);
+  const f = { from: def, to: other.id, cents: 0, date: todayStr() };
+  const { el, close } = sheet(`<div class="txf"><h2>Transferir entre contas${closeBtn}</h2>
+    <div class="amount out" id="amt"><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
+    <div class="frow-t"><span>Sai de</span></div><div id="fromD"></div>
+    <div class="frow-t"><span>Vai para</span></div><div id="toD"></div>
+    <div class="chips dates-c" id="dates"></div>
+    <div class="save-bar"><button class="btn out" id="save">${ic('repeat')} Transferir</button></div></div>`);
+  const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); }; fmt();
+  val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
+  val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
+  dropSel($('#fromD', el), { items: accItems(), value: f.from, onChange: (id) => { f.from = id; } });
+  dropSel($('#toD', el), { items: accItems(), value: f.to, onChange: (id) => { f.to = id; } });
+  const paintDates = () => {
+    const hoje = todayStr(), ontem = shiftDay(hoje, -1), other = f.date !== hoje && f.date !== ontem;
+    $('#dates', el).innerHTML = `<button class="chip ${f.date === hoje ? 'on' : ''}" data-d="${hoje}">Hoje</button><button class="chip ${f.date === ontem ? 'on' : ''}" data-d="${ontem}">Ontem</button>
+      <label class="chip ${other ? 'on' : ''}">${ic('calendar')} <input type="date" id="dpick" value="${f.date}"></label>`;
+    $$('#dates [data-d]', el).forEach(b => b.onclick = () => { f.date = b.dataset.d; Sound.play('tap'); paintDates(); });
+    $('#dpick', el).onchange = (e) => { if (e.target.value) { f.date = e.target.value; paintDates(); } };
+  };
+  paintDates();
+  $('#save', el).onclick = async () => {
+    if (!f.cents) return toast('Coloque o valor');
+    if (f.from === f.to) return toast('Escolha contas diferentes');
+    try { await api('/api/transfer', { body: { from: f.from, to: f.to, amount: f.cents / 100, date: f.date } }); Sound.play('save'); close(); refresh(); toast(`${ic('repeat')} Transferido ${brl(f.cents / 100)}`); }
+    catch (e) { oops(e); }
+  };
+}
 function txForm(t = null, preset = {}) {
   const receipt = preset.receipt || null;
   const isNew = !t && !Object.keys(preset).length, draft = isNew ? readDraft() : null;
@@ -644,7 +702,7 @@ function txForm(t = null, preset = {}) {
     <button class="switch sm ${f.paid ? 'on' : ''}" id="paid"><div>Já está pago<small id="paidT"></small></div><i></i></button>
     ${t?.group_id ? `<button class="switch sm" id="scope"><div>Mudar também os próximos<small>Vale para as próximas parcelas/repetições</small></div><i></i></button>` : ''}
     <div class="save-bar"><button class="btn ${f.type}" id="save"></button>
-    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota</button><button id="billX">${ic('receipt')} Fatura do cartão</button><button id="impX">${ic('download')} Extrato</button></div>`}</div></div>`,
+    ${t || receipt ? '' : `<div class="from-links"><button id="gal">${ic('gallery')} Nota</button><button id="billX">${ic('receipt')} Fatura do cartão</button><button id="impX">${ic('download')} Extrato</button><button id="xfX">${ic('repeat')} Transferir</button></div>`}</div></div>`,
   { onClose: () => { // fechou sem lançar: guarda o que já tinha preenchido
     if (!isNew || saved) return;
     const s = snap();
@@ -693,6 +751,7 @@ function txForm(t = null, preset = {}) {
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   $('#billX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); billSheet(); });
+  $('#xfX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); setTimeout(transferSheet, 230); });
   let scope = 'one';
   $('#scope', el)?.addEventListener('click', (e) => { scope = scope === 'one' ? 'next' : 'one'; e.currentTarget.classList.toggle('on', scope === 'next'); Sound.play('tap'); });
   // Parcelado: por padrão o valor digitado é o de CADA parcela; o Tindin faz a conta do total.
@@ -876,6 +935,7 @@ async function openTx(id, opts = {}) {
       <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
     </div>
     <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);
+  if (t.xfer) $('#ed', el)?.remove();
   if (t.receipt) {
     const onConv = async (conv) => { try { await api(`/api/tx/${id}/split`, { method: 'PATCH', body: { conv } }); t.receipt.conv = conv; refresh(); } catch (e) { oops(e); } };
     const paint = () => {
