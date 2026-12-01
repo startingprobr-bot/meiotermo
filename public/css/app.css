@@ -932,3 +932,7 @@ a.btn { text-decoration: none; }
   border-bottom: 1px solid rgba(255,255,255,.55); box-shadow: 0 6px 20px -14px rgba(59,53,82,.35); }
 
 #feed.loading { opacity: .45; transition: opacity .2s; }
+@keyframes feedInR { from { transform: translateX(60px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes feedInL { from { transform: translateX(-60px); opacity: 0; } to { transform: none; opacity: 1; } }
+#feed.in-r { animation: feedInR .32s var(--ease-out) both; }
+#feed.in-l { animation: feedInL .32s var(--ease-out) both; }

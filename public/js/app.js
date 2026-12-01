@@ -268,24 +268,40 @@ function centerMonth(smooth = true) {
   box.scrollTo({ left: on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2, behavior: smooth ? 'smooth' : 'auto' });
 }
 function bindMonths() { $$('#months .mchip').forEach(b => b.onclick = () => { Sound.play('tap'); vibrate(8); setMonth(b.dataset.ym); }); }
-function setMonth(ym) {
+function setMonth(ym, swiped = false) {
   if (ym === S.ym || S.tab !== 'home' || !$('#months')) return;
+  S.slide = ym > S.ym ? 1 : -1; // de que lado a lista nova entra
   S.ym = ym;
   if (!$(`#months [data-ym="${ym}"]`)) { $('#months').innerHTML = monthChips(); bindMonths(); }
   $$('#months .mchip').forEach(b => b.classList.toggle('on', b.dataset.ym === ym));
   centerMonth();
   $('#prevL').textContent = `${ym < todayStr().slice(0, 7) ? 'Saldo final em' : 'Previsto em'} ${MONTHS_L[+ym.slice(5) - 1]}`;
-  $('#feed')?.classList.add('loading');
+  if (!swiped) $('#feed')?.classList.add('loading'); // no arraste a lista velha já saiu da tela
   loadMonth();
 }
 // Arrastar a lista de lançamentos para a direita volta um mês; para a esquerda avança
 function swipeMonths(el) {
-  let x0 = null, y0 = 0;
-  el.addEventListener('touchstart', (e) => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, { passive: true });
+  let x0 = null, y0 = 0, lock = null; // lock: 'x' quando o dedo está mesmo arrastando de lado
+  el.addEventListener('touchstart', (e) => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; lock = null; el.style.transition = 'none'; }, { passive: true });
+  // a lista acompanha o dedo (com um pouco de resistência)
+  el.addEventListener('touchmove', (e) => {
+    if (x0 === null) return;
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (!lock && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) lock = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
+    if (lock === 'x') { el.style.transform = `translateX(${dx * .55}px)`; el.style.opacity = String(Math.max(.35, 1 - Math.abs(dx) / 420)); }
+  }, { passive: true });
   el.addEventListener('touchend', (e) => {
     if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { vibrate(8); setMonth(addYm(S.ym, dx > 0 ? -1 : 1)); }
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (lock === 'x' && Math.abs(dx) > 70) { // passou do ponto: a lista sai de lado e a do outro mês entra do lado oposto
+      vibrate(8);
+      el.style.transition = 'transform .16s ease-in, opacity .16s ease-in';
+      el.style.transform = `translateX(${dx > 0 ? 70 : -70}px)`; el.style.opacity = '0';
+      setTimeout(() => setMonth(addYm(S.ym, dx > 0 ? -1 : 1), true), 130);
+    } else { // largou antes: volta para o lugar
+      el.style.transition = 'transform .25s var(--ease-out), opacity .25s'; el.style.transform = ''; el.style.opacity = '';
+    }
+    lock = null;
   });
 }
 function renderHome() {
@@ -362,9 +378,9 @@ function renderHome() {
 async function loadMonth() {
   if (S.tab !== 'home' || !$('#feed')) return;
   const ym = S.ym;
-  let d; try { d = await api('/api/month?ym=' + ym); } catch (e) { $('#feed')?.classList.remove('loading'); return oops(e); }
+  let d; try { d = await api('/api/month?ym=' + ym); } catch (e) { const f = $('#feed'); if (f) { f.classList.remove('loading'); f.style.transform = ''; f.style.opacity = ''; f.style.transition = ''; } return oops(e); }
   if (ym !== S.ym || !$('#feed')) return;
-  $('#feed').classList.remove('loading');
+  const feedEl = $('#feed'); feedEl.classList.remove('loading');
   S.data = d;
   const s = d.summary;
   countUp($('#saldo'), s.saldo); $('#saldo').classList.toggle('neg', s.saldo < 0);
@@ -377,6 +393,9 @@ async function loadMonth() {
   renderAccBal(s.saldo);
   renderBoxes(d.boxes, s.entrou);
   renderFeed(d.txs);
+  // a lista do mês novo entra deslizando do lado de onde veio (o próximo mês vem da direita, o anterior da esquerda)
+  feedEl.style.transition = ''; feedEl.style.transform = ''; feedEl.style.opacity = '';
+  if (S.slide) { feedEl.classList.remove('in-r', 'in-l'); void feedEl.offsetWidth; feedEl.classList.add(S.slide > 0 ? 'in-r' : 'in-l'); S.slide = 0; }
   renderMoment($('#moment')); // etapa da jornada + dicas (atualiza depois de cada lançamento)
   refreshBell(); // sininho: recados, contas vencidas, alertas
 }
