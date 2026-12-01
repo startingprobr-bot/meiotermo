@@ -163,7 +163,7 @@ function billSheet() {
       ${accChips()}
       <label class="bill-name"><small>Nome na lista</small><input id="bName" maxlength="80" value="${esc(billName || `Fatura ${accName()}`)}"></label>
       <div class="bill-head card">
-        <div><small>Vencimento</small><b>${due ? shortDate(due) : 'não achei'}</b></div>
+        <label><small>Data do pagamento</small><input type="date" id="bDue" value="${due || rows[0]?.date || todayStr()}"></label>
         <div><small>Total da fatura</small><b class="num">${total ? brl(total) : '—'}</b></div>
         <div><small>Marcado</small><b class="num ${diff ? 'warn' : 'ok'}">${brl(sum)}</b></div>
       </div>
@@ -186,6 +186,8 @@ function billSheet() {
     $('#bGo', el).disabled = !n;
     bindAcc(() => { billName = ''; draw(); });
     $('#bName', el).oninput = (e) => { billName = e.target.value; };
+    // pagou antes (ou depois) do vencimento: muda o dia de todas as compras de uma vez
+    $('#bDue', el).onchange = (e) => { if (!e.target.value) return; due = e.target.value; rows.forEach(r => { r.date = due; }); Sound.play('tap'); draw(); };
     $$('[data-c]', el).forEach(s => s.onchange = () => { const r = rows[+s.dataset.c]; r.category_id = +s.value; r.source = null; r.picked = true; Sound.play('tap'); draw(); });
     $$('[data-on]', el).forEach(c => c.onchange = () => { rows[+c.dataset.on].on = c.checked; draw(); });
     $$('[data-rep]', el).forEach(c => c.onchange = () => { c.checked ? replace.add(+c.dataset.rep) : replace.delete(+c.dataset.rep); Sound.play('tap'); });

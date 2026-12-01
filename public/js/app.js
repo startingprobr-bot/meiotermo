@@ -423,6 +423,7 @@ async function openBill(id) {
       <p>${b.items.length} compras${b.account ? ' · ' + esc(b.account) : ''}${b.due ? ' · vence ' + shortDate(b.due) : ''}</p></div>
     <button class="switch bill-paid ${b.items.every(t => t.paid) ? 'on' : ''}" id="bPaid"><div>Fatura paga<small id="bPaidT"></small></div><i></i></button>
     <p style="text-align:center;margin:6px 0;font-size:12px;opacity:.7">Toque numa compra para trocar a categoria</p>
+    <label class="bill-date"><span>Data do pagamento</span><input type="date" id="bDate" value="${b.items[0]?.date || ''}"></label>
     <div class="bill-groups">${list.map(g => `<div class="card list bill-g">
       <div class="bill-gh"><span class="ti tn-${tone(g.t.box, g.t.type)}">${emo(g.t.cat_emoji || 'h:Tag01')}</span><b>${esc(g.t.cat || 'Sem categoria')}</b><span class="num">${brl(g.sum)}</span></div>
       ${g.items.map((t, i) => txRow(t, i)).join('')}</div>`).join('')}</div>
@@ -437,6 +438,10 @@ async function openBill(id) {
     $('#bPaidT', el).textContent = !n ? 'Todas as compras pagas' : n === b.items.length ? 'Toque quando pagar a fatura' : `${n} de ${b.items.length} compras ainda a pagar`;
   };
   paidT();
+  $('#bDate', el).onchange = async (e) => {
+    if (!e.target.value) return;
+    try { await api('/api/bill/' + id, { method: 'PUT', body: { due: e.target.value } }); Sound.play('save'); S.bill = null; close(); refresh(); openBill(id); toast(`${ic('calendar')} Pagamento em ${shortDate(e.target.value)}`); } catch (err) { oops(err); }
+  };
   $('#bPaid', el).onclick = async (e) => {
     const btn = e.currentTarget, paid = !btn.classList.contains('on');
     try {

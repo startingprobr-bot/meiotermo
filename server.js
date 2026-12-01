@@ -670,9 +670,18 @@ app.get('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
 }));
 // Renomear a fatura ("Fatura Shopee")
 app.put('/api/bill/:id(\\d+)', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, due = req.body.due;
+  if (due !== undefined) { // mudar a data do pagamento: todas as compras da fatura vão para o novo dia
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(due))) throw bad('Data inválida');
+    const [[b]] = await pool.query('SELECT id FROM bills WHERE id=? AND family_id=?', [req.params.id, fid]);
+    if (!b) throw bad('Fatura não encontrada', 404);
+    await pool.query('UPDATE bills SET due=? WHERE id=?', [due, b.id]);
+    await pool.query('UPDATE txs SET date=? WHERE bill_id=? AND family_id=?', [due, b.id, fid]);
+    return res.json({ ok: true });
+  }
   const name = String(req.body.name || '').trim().slice(0, 80);
   if (!name) throw bad('Dê um nome');
-  await pool.query('UPDATE bills SET name=? WHERE id=? AND family_id=?', [name, req.params.id, req.session.fid]);
+  await pool.query('UPDATE bills SET name=? WHERE id=? AND family_id=?', [name, req.params.id, fid]);
   res.json({ ok: true });
 }));
 // Pagou a fatura: todas as compras de dentro ficam pagas (ou voltam para "a pagar")
