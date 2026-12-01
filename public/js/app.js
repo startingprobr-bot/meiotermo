@@ -262,6 +262,32 @@ function monthChips() {
     return `<button class="mchip ${k === S.ym ? 'on' : ''} ${k === nowYm ? 'now' : ''}" data-ym="${k}">${MONTHS[mo - 1]}${showYr ? `<small>${yr}</small>` : ''}</button>`;
   }).join('');
 }
+// Trocar de mês sem refazer a tela: a rolagem e o carrossel ficam onde estão
+function centerMonth(smooth = true) {
+  const box = $('#months'), on = $('#months .mchip.on'); if (!box || !on) return;
+  box.scrollTo({ left: on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2, behavior: smooth ? 'smooth' : 'auto' });
+}
+function bindMonths() { $$('#months .mchip').forEach(b => b.onclick = () => { Sound.play('tap'); vibrate(8); setMonth(b.dataset.ym); }); }
+function setMonth(ym) {
+  if (ym === S.ym || S.tab !== 'home' || !$('#months')) return;
+  S.ym = ym;
+  if (!$(`#months [data-ym="${ym}"]`)) { $('#months').innerHTML = monthChips(); bindMonths(); }
+  $$('#months .mchip').forEach(b => b.classList.toggle('on', b.dataset.ym === ym));
+  centerMonth();
+  $('#prevL').textContent = `${ym < todayStr().slice(0, 7) ? 'Saldo final em' : 'Previsto em'} ${MONTHS_L[+ym.slice(5) - 1]}`;
+  $('#feed')?.classList.add('loading');
+  loadMonth();
+}
+// Arrastar a lista de lançamentos para a direita volta um mês; para a esquerda avança
+function swipeMonths(el) {
+  let x0 = null, y0 = 0;
+  el.addEventListener('touchstart', (e) => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { vibrate(8); setMonth(addYm(S.ym, dx > 0 ? -1 : 1)); }
+  });
+}
 function renderHome() {
   const [y, m] = S.ym.split('-').map(Number), nowYm = todayStr().slice(0, 7);
   const greet = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
@@ -286,7 +312,7 @@ function renderHome() {
             <div class="big num" id="saldo">R$ 0,00</div>
             <div class="acc-bal" id="accBal"></div>
             <div class="mini-flow"><span class="in">${ic('in')} Entrou <b class="num" id="entrou">R$ 0,00</b></span><span class="out">${ic('out')} Saiu <b class="num" id="saiu">R$ 0,00</b></span></div>
-            <div class="row"><div><div class="lbl">Previsto em ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
+            <div class="row"><div><div class="lbl" id="prevL">${y + '-' + pad(m) < nowYm ? 'Saldo final em' : 'Previsto em'} ${MONTHS_L[m - 1]}</div><b class="num" id="prev">R$ 0,00</b></div><span class="pill" id="mood"></span></div>
           </div>
           <div class="hc-slide" id="moment"><div class="card moment"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
           <div class="hc-slide" id="tipsSlide"><div class="card tips-card"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
@@ -303,8 +329,8 @@ function renderHome() {
       <div id="feed"><div class="card list"><div class="empty"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
     </section>
   </div>`;
-  $$('#months .mchip').forEach(b => b.onclick = () => { S.ym = b.dataset.ym; Sound.play('tap'); vibrate(8); renderHome(); });
-  { const box = $('#months'), on = $('#months .mchip.on'); if (on) box.scrollLeft = on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2; }
+  bindMonths(); centerMonth(false);
+  swipeMonths($('#feed'));
   $('#snd').onclick = (e) => { const on = Sound.toggle(); e.currentTarget.innerHTML = ic(on ? 'sound' : 'mute'); };
   $('#srch').onclick = () => { Sound.play('tap'); searchSheet(); };
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
@@ -336,13 +362,15 @@ function renderHome() {
 async function loadMonth() {
   if (S.tab !== 'home' || !$('#feed')) return;
   const ym = S.ym;
-  let d; try { d = await api('/api/month?ym=' + ym); } catch (e) { return oops(e); }
+  let d; try { d = await api('/api/month?ym=' + ym); } catch (e) { $('#feed')?.classList.remove('loading'); return oops(e); }
   if (ym !== S.ym || !$('#feed')) return;
+  $('#feed').classList.remove('loading');
   S.data = d;
   const s = d.summary;
   countUp($('#saldo'), s.saldo); $('#saldo').classList.toggle('neg', s.saldo < 0);
   countUp($('#prev'), s.previsto); countUp($('#entrou'), s.entrou); countUp($('#saiu'), s.saiu);
-  $('#mood').innerHTML = s.previsto >= s.saldo && s.previsto > 0 ? `${ic('leaf')} no azul` : s.previsto < 0 ? `${ic('heart')} bora ajustar` : `${ic('sparkle')} seguindo`;
+  const past = ym < todayStr().slice(0, 7); // mês que já fechou: o "previsto" é o saldo final
+  $('#mood').innerHTML = past ? `${ic('check')} mês fechado` : s.previsto >= s.saldo && s.previsto > 0 ? `${ic('leaf')} no azul` : s.previsto < 0 ? `${ic('heart')} bora ajustar` : `${ic('sparkle')} seguindo`;
   $('#pend').classList.toggle('hide', !s.pendentes);
   $('#pendT').textContent = s.pendentes === 1 ? '1 conta esperando ser paga' : `${s.pendentes} contas esperando ser pagas`;
   if (d.accounts) S.accounts = d.accounts.map(a => ({ ...(S.accounts.find(x => x.id === a.id) || {}), ...a }));
