@@ -1101,6 +1101,7 @@ app.post('/api/push/subscribe', auth, wrap(async (req, res) => {
 const BUILD = Date.now().toString(36);
 const INDEX = require('fs').readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
   .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
+app.get('/api/version', (req, res) => res.set('Cache-Control', 'no-store').json({ v: BUILD }));
 const sendIndex = (req, res) => res.set('Cache-Control', 'no-cache, no-store, must-revalidate').type('html').send(INDEX);
 app.get(['/', '/index.html'], sendIndex);
 app.use(express.static(path.join(__dirname, 'public'), { index: false,

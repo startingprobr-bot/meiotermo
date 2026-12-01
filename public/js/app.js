@@ -185,7 +185,14 @@ async function boot() {
   renderShell();
   go(S.tab);
   pollNotices(); setInterval(pollNotices, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollNotices(); if (S.tab === 'home') loadMonth(); } });
+  // Versão nova depois do deploy: ao voltar para o app, confere e recarrega sozinho (sem janela aberta, para não perder o que digitou)
+  const myV = (document.querySelector('script[src*="app.js"]')?.src.match(/[?&]v=([^&]+)/) || [])[1];
+  const checkVersion = async () => {
+    if (!myV || $('#sheets').children.length) return;
+    try { const r = await fetch('/api/version', { cache: 'no-store' }).then(x => x.json()); if (r.v && r.v !== myV) location.reload(); } catch { /* sem sinal, tudo bem */ }
+  };
+  setTimeout(checkVersion, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); pollNotices(); if (S.tab === 'home') loadMonth(); } });
   if ('serviceWorker' in navigator) {
     // versão nova publicada: o service worker novo assume e a tela recarrega sozinha uma vez
     const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
