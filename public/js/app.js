@@ -220,12 +220,12 @@ function renderShell() {
     <button data-tab="me" aria-label="Eu">${icNav('user')}</button>
   </nav>
   <input type="file" accept="image/*" capture="environment" id="camInput" hidden>
-  <input type="file" accept="image/*" id="galInput" hidden>`;
+  <input type="file" accept="image/*" id="galInput" multiple hidden>`;
   $$('.nav [data-tab]').forEach(b => b.onclick = () => { Sound.play('tap'); go(b.dataset.tab); });
   $('#plus').onclick = () => { Sound.play('pop'); txForm(); };
   // câmera abre direto (capture); a galeria fica como opção na tela de novo lançamento
   $('#cam').onclick = () => { Sound.play('tap'); $('#camInput').click(); };
-  ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) scanReceipt(f); });
+  ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addShots(fs); });
 }
 // ---------- Botão "voltar" do celular ----------
 // Deixamos sempre uma "página extra" no histórico enquanto houver algo para voltar. Ao apertar voltar:
@@ -1058,13 +1058,30 @@ function shrink(file, max = 1600) {
     img.src = url;
   });
 }
-async function scanReceipt(file) {
+// Nota longa: junta várias fotos (até 6) antes de ler. A primeira foto abre a janela; as outras entram nela.
+const MAX_SHOTS = 6;
+async function addShots(files) {
   if (!S.ai) { toast('🔑 Para ler notas, coloque a chave do GPT no servidor (OPENAI_API_KEY).', { ms: 6000 }); return; }
-  let data; try { data = await shrink(file); } catch (e) { return oops(e); }
-  const { el, close } = sheet(`<h2>Lendo a nota…${closeBtn}</h2><div class="scan"><img src="${data}" alt="Nota"></div>
-    <div class="thinking" style="justify-content:center"><span class="dots"><i></i><i></i><i></i></span> Separando os itens para você</div>`);
+  let added; try { added = await Promise.all(files.map(f => shrink(f))); } catch (e) { return oops(e); }
+  if (S.shots?.el.isConnected) { S.shots.add(added); return; }
+  const shots = [];
+  const { el, close } = sheet(`<h2>Fotos da nota${closeBtn}</h2><div id="shotHost"></div>`);
+  const paint = () => {
+    $('#shotHost', el).innerHTML = `<div class="shots">${shots.map((d, i) => `<div class="shot"><img src="${d}" alt="Foto ${i + 1}"><button data-rm="${i}" aria-label="Tirar foto ${i + 1}">${ic('x')}</button><span>${i + 1}</span></div>`).join('')}</div>
+      <p class="hint">${shots.length === 1 ? 'Nota grande? Tire a foto de cada parte, de cima para baixo, pegando um pedacinho da parte anterior.' : `${shots.length} fotos, na ordem em que vão ser lidas.`}</p>
+      <div class="btns"><button class="btn ghost" id="more" ${shots.length >= MAX_SHOTS ? 'disabled' : ''}>${ic('plus')} Outra foto</button><button class="btn out" id="read">${ic('receipt')} Ler a nota</button></div>`;
+    $$('[data-rm]', el).forEach(b => b.onclick = () => { shots.splice(+b.dataset.rm, 1); if (!shots.length) close(); else paint(); });
+    $('#more', el).onclick = () => { Sound.play('tap'); $('#camInput').click(); };
+    $('#read', el).onclick = () => scanReceipt(shots, el, close);
+  };
+  S.shots = { el, add: (more) => { shots.push(...more.slice(0, MAX_SHOTS - shots.length)); paint(); } };
+  S.shots.add(added);
+}
+async function scanReceipt(shots, el, close) {
+  el.innerHTML = `<h2>Lendo a nota…${closeBtn}</h2><div class="scan"><img src="${shots[0]}" alt="Nota"></div>
+    <div class="thinking" style="justify-content:center"><span class="dots"><i></i><i></i><i></i></span> Separando os itens para você${shots.length > 1 ? ` (${shots.length} fotos)` : ''}</div>`;
   try {
-    const r = await api('/api/receipt/read', { body: { image: data } });
+    const r = await api('/api/receipt/read', { body: { images: shots } });
     if (!el.isConnected) return;
     Sound.play('advice');
     const cat = S.categories.find(c => c.kind === 'out' && c.name.toLowerCase() === String(r.category).toLowerCase()) || S.categories.find(c => c.name === 'Mercado');
@@ -1081,7 +1098,10 @@ async function scanReceipt(file) {
       close();
       setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items, conv } }), 230);
     };
-  } catch (e) { close(); oops(e); }
+  } catch (e) {
+    oops(e);
+    if (el.isConnected && S.shots?.el === el) { el.innerHTML = `<h2>Fotos da nota${closeBtn}</h2><div id="shotHost"></div>`; S.shots.add([]); } else close();
+  }
 }
 
 // ---------- Busca e pendências ----------

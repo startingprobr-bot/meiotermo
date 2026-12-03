@@ -18,7 +18,7 @@ app.use((req, res, next) => {
   if (prod) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
-app.use(express.json({ limit: '8mb' })); // foto da nota chega aqui já reduzida pelo celular
+app.use(express.json({ limit: '20mb' })); // fotos da nota (até 6) chegam aqui já reduzidas pelo celular
 app.use(cookieSession({ name: 'mt', keys: [process.env.SESSION_SECRET || 'dev-secret'], maxAge: 365 * 864e5, httpOnly: true, sameSite: 'lax', secure: prod }));
 
 const wrap = (fn) => (req, res) => fn(req, res).catch(e => {
@@ -648,9 +648,11 @@ app.get('/api/advice', auth, wrap(async (req, res) => {
 
 // ---- Nota fiscal pela câmera ----
 app.post('/api/receipt/read', auth, wrap(async (req, res) => {
-  const img = String(req.body.image || '');
-  if (!/^data:image\/(jpeg|png|webp);base64,/.test(img)) throw bad('Envie uma foto');
-  res.json(await ai.readReceipt(img));
+  // aceita `images` (nota longa, várias fotos em ordem) ou `image` (uma foto, como antes)
+  const list = Array.isArray(req.body.images) ? req.body.images : [req.body.image];
+  const images = list.slice(0, 6).map(String).filter(i => /^data:image\/(jpeg|png|webp);base64,/.test(i));
+  if (!images.length) throw bad('Envie uma foto');
+  res.json(await ai.readReceipt(images));
 }));
 
 // ---- Fatura do cartão ----

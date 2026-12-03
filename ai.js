@@ -67,17 +67,20 @@ function clean(o) {
   };
 }
 
-// Lê a foto de uma nota fiscal e devolve os itens
-async function readReceipt(dataUrl) {
+// Lê a(s) foto(s) de uma nota fiscal e devolve os itens. Nota longa = várias fotos, em ordem, da mesma nota
+async function readReceipt(input) {
+  const images = (Array.isArray(input) ? input : [input]).filter(Boolean);
   if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
   const out = await chat([
     { role: 'system', content: `Você lê fotos de cupons/notas fiscais brasileiras. Responda só JSON:
 {"store":"nome do estabelecimento","date":"AAAA-MM-DD ou null","total":numero,"category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
 "items":[{"name":"nome legível do produto","qty":numero,"price":preço total do item,"kind":"essencial|conveniencia|mimo"}]}
 "conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta).
-"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto. Use ponto como decimal. Se não for uma nota, devolva {"error":"não parece uma nota"}.` },
-    { role: 'user', content: [{ type: 'text', text: 'Leia esta nota.' }, { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }] },
-  ], 2500);
+"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto. Use ponto como decimal. Se não for uma nota, devolva {"error":"não parece uma nota"}.
+${images.length > 1 ? 'As imagens são partes consecutivas (de cima para baixo) da MESMA nota, que é longa. Junte tudo numa resposta só. Onde uma foto termina e a outra começa pode haver linhas repetidas: conte cada item uma única vez. "total" é o total impresso na nota (normalmente na última parte); loja e data costumam estar na primeira.' : ''}` },
+    { role: 'user', content: [{ type: 'text', text: images.length > 1 ? `Leia esta nota (${images.length} fotos, em ordem).` : 'Leia esta nota.' },
+      ...images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }))] },
+  ], 2500 + 1500 * (images.length - 1));
   if (out.error) throw Object.assign(new Error('Não consegui ler: ' + out.error), { status: 422 });
   const items = (out.items || []).filter(i => i && i.name).map(i => ({
     name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: Math.round((+i.price || 0) * 100) / 100,
