@@ -966,7 +966,7 @@ function receiptHtml(r, edit) {
 function bindItems(root, r, onChange) {
   $$('.receipt .it[data-k]', root).forEach(b => b.onclick = async () => {
     const i = r.items[+b.dataset.k], ks = Object.keys(KIND);
-    const old = i.kind; i.kind = ks[(ks.indexOf(i.kind) + 1) % ks.length]; Sound.play('tap'); vibrate(6);
+    const old = i.kind; i.kind = ks[(ks.indexOf(i.kind) + 1) % ks.length]; i.fixed = true; Sound.play('tap'); vibrate(6);
     try { await onChange(+b.dataset.k, i.kind); } catch (e) { i.kind = old; oops(e); }
   });
 }

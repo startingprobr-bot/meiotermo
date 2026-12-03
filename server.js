@@ -412,9 +412,12 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
   if (req.body.receipt?.items?.length) {
     const r = req.body.receipt, conv = CONV[r.conv] !== undefined ? r.conv : 'meio';
     const [x] = await pool.query('INSERT INTO receipts (family_id,store,total,items,conv) VALUES (?,?,?,?,?)',
-      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200)), conv]);
+      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200).map(({ fixed, ...i }) => i)), conv]);
     receiptId = x.insertId;
     viver = viverPart(r.items, conv, t.amount);
+    // itens que a pessoa corrigiu na tela de conferência: o app aprende para as próximas notas
+    for (const it of r.items.slice(0, 200).filter(i => i && i.fixed && ['essencial', 'conveniencia', 'mimo'].includes(i.kind)))
+      await pool.query('INSERT INTO item_kinds (family_id,k,kind) VALUES (?,?,?) ON DUPLICATE KEY UPDATE kind=VALUES(kind)', [fid, ai.itemKey(it), it.kind]);
   }
   // parcelado divide o valor; mensal repete o mesmo valor
   const each = rep.mode === 'install' ? Math.round(t.amount / n * 100) / 100 : t.amount;
@@ -477,6 +480,8 @@ app.patch('/api/tx/:id/item', auth, wrap(async (req, res) => {
   const items = JSON.parse(r.items);
   if (!items[k]) throw bad('Item não encontrado');
   items[k].kind = kind;
+  // a família ensinou: o mesmo produto (código de barras ou nome) já vem assim nas próximas notas
+  await pool.query('INSERT INTO item_kinds (family_id,k,kind) VALUES (?,?,?) ON DUPLICATE KEY UPDATE kind=VALUES(kind)', [t.family_id ?? req.session.fid, ai.itemKey(items[k]), kind]);
   const v = viverPart(items, r.conv || 'meio', t.amount);
   await pool.query('UPDATE receipts SET items=? WHERE id=?', [JSON.stringify(items), t.receipt_id]);
   await pool.query('UPDATE txs SET viver_part=? WHERE id=?', [v, t.id]);
@@ -652,7 +657,8 @@ app.post('/api/receipt/read', auth, wrap(async (req, res) => {
   const list = Array.isArray(req.body.images) ? req.body.images : [req.body.image];
   const images = list.slice(0, 6).map(String).filter(i => /^data:image\/(jpeg|png|webp);base64,/.test(i));
   if (!images.length) throw bad('Envie uma foto');
-  res.json(await ai.readReceipt(images));
+  const [kinds] = await pool.query('SELECT k,kind FROM item_kinds WHERE family_id=?', [req.session.fid]);
+  res.json(await ai.readReceipt(images, Object.fromEntries(kinds.map(r => [r.k, r.kind]))));
 }));
 
 // ---- Fatura do cartão ----

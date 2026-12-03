@@ -81,6 +81,10 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, member_id INT NOT NULL, tx_id INT NOT NULL, rating TINYINT NOT NULL,
   reason VARCHAR(300) NULL, advice_title VARCHAR(80) NULL, advice_text VARCHAR(500) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(member_id), INDEX(tx_id))`,
+// o que a família corrigiu na classificação dos itens da nota: o mesmo produto já sai certo na próxima
+`CREATE TABLE IF NOT EXISTS item_kinds (
+  family_id INT NOT NULL, k VARCHAR(80) NOT NULL, kind VARCHAR(12) NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (family_id, k))`,
 ];
 // Colunas novas em tabelas que já existem no servidor
 const COLUMNS = [

@@ -83,14 +83,13 @@ function receiptSystem(part) {
 "count_printed":número em "QTD. TOTAL DE ITENS" ou null,"total_bruto":número em "VALOR TOTAL R$" (antes do desconto) ou null,
 "discount_total":número em "DESCONTO TOTAL" ou null,"total":número em "VALOR A PAGAR" (final) ou null,
 "category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
-"items":[{"n":número do item impresso no começo da linha,"name":"nome legível do produto","qty":numero,"price":valor da coluna TOTAL da linha (antes do desconto),"discount":desconto dessa linha como número positivo (0 se não tem),"kind":"essencial|conveniencia|mimo"}]}
+"items":[{"n":número do item impresso no começo da linha,"code":"código de barras/PLU impresso na linha (só dígitos) ou null","name":"nome legível do produto","qty":numero,"price":valor da coluna TOTAL da linha (antes do desconto),"discount":desconto dessa linha como número positivo (0 se não tem)}]}
 REGRAS (muito importantes):
 - Transcreva TODOS os itens visíveis, linha por linha, sem pular nenhum. O mesmo produto comprado várias vezes aparece em linhas separadas, cada uma com seu número: liste todas, e só as que estão impressas (não repita nem invente linhas).
 - Cada item tem um número sequencial impresso (01, 02, 03...). Copie em "n". A numeração não tem buracos entre itens visíveis: se você pulou um número, volte e releia.
 - Linha "Desconto (UF: ...) -0,30" pertence ao item logo ACIMA dela: coloque 0.30 em "discount" desse item e deixe "price" com o valor original da linha. Não crie item para linha de desconto.
 - Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1 e price = 13.82. Item "10 UN x 2,99 ... 29,90": qty = 10 e price = 29.90.
 - Copie os números como estão impressos; não some, não estime. Ponto como decimal. Ignore cabeçalho, CNPJ e QR code.
-- "conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta). "mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto.
 - Se não for uma nota, devolva {"error":"não parece uma nota"}.${part ? `
 - Esta imagem é só UM PEDAÇO da nota. Liste só as linhas que aparecem nela; o que não aparece (loja, data, totais) fica null. Linha cortada na borda da imagem: ignore (ela aparece inteira no pedaço vizinho).` : ''}`;
 }
@@ -114,8 +113,8 @@ function tidyReceipt(m) {
     const n = Math.round(+i.n) || null;
     if (n) { if (seen.has(n)) continue; seen.add(n); }          // mesmo número em duas fotos = um item só
     const gross = money(i.price), disc = Math.min(Math.abs(money(i.discount)), gross);
-    items.push({ n, name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: money(gross - disc), disc,
-      kind: ['essencial', 'conveniencia', 'mimo'].includes(i.kind) ? i.kind : 'essencial' });
+    items.push({ n, code: String(i.code || '').replace(/\D/g, '').slice(0, 20) || undefined, name: String(i.name).slice(0, 80), qty: +i.qty || 1,
+      price: money(gross - disc), disc, kind: 'essencial' });
   }
   items.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
   const printed = Math.round(+m.count_printed) || null, sum = money(items.reduce((a, i) => a + i.price, 0));
@@ -127,8 +126,31 @@ function tidyReceipt(m) {
   const ok = !missing.length && (!printed || items.length === printed) && Math.abs(diff) <= 0.05;
   return { items, sum, total: printedTotal ?? sum, printed, missing, diff, ok, verified: ok && (!!printed || printedTotal !== null), m };
 }
+// Chave estável de um produto para "aprender" com as correções: código de barras quando tem, senão o nome sem acento/medidas soltas
+const itemKey = (i) => {
+  const c = String(i.code || '').replace(/\D/g, '');
+  if (c.length >= 8) return 'c' + c;
+  return 'n' + String(i.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 70);
+};
+// Classificar é um passo à parte, só com texto e a lista inteira: mais coerente do que decidir item a item enquanto lê a foto.
+const KIND_RULES = `Você classifica itens de uma compra de casa em 3 grupos. Os nomes vêm abreviados do cupom fiscal (ex.: "MAC NISSIN 85G INST GALINH CAIP" = macarrão instantâneo).
+- "essencial": comida de base e ingredientes para cozinhar (arroz, feijão, carnes, linguiça, ovos, leite, pão, massa seca, farinha, óleo, café, açúcar, legumes, verduras, frutas inteiras, temperos, conservas, molho de tomate, creme de leite, margarina, queijo, iogurte), higiene e limpeza (esponja, sabão, shampoo, condicionador, papel higiênico, sabonete, pasta de dente), remédios, sacola e embalagem, itens da casa.
+- "conveniencia": pronto ou semipronto que costuma sair mais caro do que fazer em casa: refeição pronta ou resfriada (macarrão ao sugo, panqueca, lasanha, strogonoff pronto), massa fresca pronta de pastel/folhada/pizza, macarrão instantâneo, salgado congelado ou pronto (nuggets, empanado, hambúrguer), fruta ou salada cortada/porcionada, água ou suco em garrafinha individual, tempero ou molho pronto de sachê, mistura pronta para bolo.
+- "mimo": prazer e besteirinha, o que ninguém precisa para a casa funcionar: doce, chocolate, bala, paçoca, biscoito recheado, sorvete, salgadinho de pacote, refrigerante, energético, bebida alcoólica, petisco, bombom, achocolatado em pó.
+Na dúvida entre essencial e outro grupo, escolha "essencial": nunca ponha como mimo algo que serve para cozinhar ou comer no dia a dia. Fruta, verdura e legume sempre são essencial.`;
+async function classifyItems(items, store, learned = {}) {
+  if (!items.length) return;
+  try {
+    const out = await chat([{ role: 'system', content: `${KIND_RULES}\nResponda só JSON: {"kinds":["essencial|conveniencia|mimo", ...]} com exatamente um valor por item, na mesma ordem da lista.` },
+      { role: 'user', content: `Mercado/loja: ${store}\n` + items.map((i, k) => `${k + 1}. ${i.name}`).join('\n') }], 1500 + items.length * 12, { model: RECEIPT_MODEL(), timeout: 45000 });
+    if (Array.isArray(out.kinds) && out.kinds.length === items.length)
+      out.kinds.forEach((k, i) => { if (['essencial', 'conveniencia', 'mimo'].includes(k)) items[i].kind = k; });
+  } catch { /* sem classificação da IA: tudo essencial e a pessoa ajusta */ }
+  // o que a família já corrigiu antes vale mais do que o palpite da IA
+  for (const i of items) { const k = learned[itemKey(i)]; if (k) i.kind = k; }
+}
 const badness = (t) => t.missing.length * 10 + (t.printed ? Math.abs(t.items.length - t.printed) * 10 : 0) + Math.abs(t.diff);
-async function readReceipt(input) {
+async function readReceipt(input, learned = {}) {
   if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
   const images = (Array.isArray(input) ? input : [input]).filter(Boolean), many = images.length > 1;
   let best = null;
@@ -162,6 +184,7 @@ async function readReceipt(input) {
     }
   }
   const m = best.m;
+  await classifyItems(best.items, String(m.store || ''), learned);
   return { store: String(m.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : null,
     total: best.total, category: m.category || 'Mercado',
     items: best.items.map(({ n, disc, ...i }) => i),
@@ -273,4 +296,4 @@ Escreva 2 ou 3 frases: reconheça o momento sem drama, dê UMA ação concreta p
   return String(out.text || '').slice(0, 600);
 }
 
-module.exports = { _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };
+module.exports = { itemKey, _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };
