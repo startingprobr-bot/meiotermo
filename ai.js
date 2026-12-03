@@ -69,73 +69,102 @@ function clean(o) {
   };
 }
 
-// Lê a(s) foto(s) de uma nota fiscal e devolve os itens. Nota longa = várias fotos, em ordem, da mesma nota.
-// Depois de ler, CONFERE com o que está impresso na nota (qtd. de itens, numeração sem buracos, soma = valor a pagar)
-// e, se faltou algo, pede uma segunda leitura apontando o que falta.
+// ---- Nota fiscal ----
+// 1) Cada foto é lida separada (menos linhas por vez = menos itens pulados) e o código junta pelo número impresso do item
+//    (a IA não decide o que é duplicata: o mesmo número vira um item só).
+// 2) Foto única: tenta primeiro o modelo barato; só chama o forte se a conferência com a nota não fechar. Várias fotos já vão direto no forte.
+// 3) Conferência com o que está impresso: qtd. de itens, numeração sem buracos, soma = valor a pagar. Se ainda faltar, uma leitura de reforço
+//    só preenche os números que faltam (não cria duplicata).
 const money = (v) => Math.round((+v || 0) * 100) / 100;
-function receiptSystem(many) {
-  return `Você transcreve cupons fiscais brasileiros (NFC-e/DANFE) a partir de fotos. Responda só JSON:
-{"store":"nome do estabelecimento","date":"AAAA-MM-DD ou null","total":valor final pago (VALOR A PAGAR),"count_printed":número impresso em "QTD. TOTAL DE ITENS" ou null se não aparece,
+const num = (v) => (v === null || v === undefined || v === '' || !isFinite(+v)) ? null : money(v);
+function receiptSystem(part) {
+  return `Você transcreve cupons fiscais brasileiros (NFC-e/DANFE) a partir de foto. Responda só JSON:
+{"store":"nome do estabelecimento ou null","date":"AAAA-MM-DD ou null",
+"count_printed":número em "QTD. TOTAL DE ITENS" ou null,"total_bruto":número em "VALOR TOTAL R$" (antes do desconto) ou null,
+"discount_total":número em "DESCONTO TOTAL" ou null,"total":número em "VALOR A PAGAR" (final) ou null,
 "category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
-"items":[{"n":número do item impresso no começo da linha (01, 02, 03...),"name":"nome legível do produto","qty":numero,"price":valor final da linha,"kind":"essencial|conveniencia|mimo"}]}
-REGRAS DE LEITURA (muito importante):
-- Transcreva TODOS os itens, linha por linha, sem pular nenhum. O mesmo produto comprado mais de uma vez aparece em linhas separadas, cada uma com seu número: liste todas.
-- Cada item tem um número sequencial impresso (01, 02, 03...). Copie em "n". A numeração não tem buracos: se você pulou um número, volte e leia de novo.
-- Linha "Desconto" pertence ao item logo acima: price = valor da linha menos o desconto.
-- Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1 e price = valor final da linha (13,82). Item "10 UN x 2,99": qty = 10 e price = total da linha.
-- Não some, não estime, não invente: só o que está impresso. Use ponto como decimal. Ignore cabeçalho, CNPJ, QR code e rodapé.
-- "conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta).
-"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto.
-Se não for uma nota, devolva {"error":"não parece uma nota"}.${many ? `
-As imagens são partes consecutivas (de cima para baixo) da MESMA nota. Junte tudo numa resposta só. Onde uma foto termina e a seguinte começa pode haver linhas repetidas: o número "n" identifica o item, então conte cada número uma única vez. Loja e data costumam estar na primeira foto; "QTD. TOTAL DE ITENS" e "VALOR A PAGAR" na última.` : ''}`;
+"items":[{"n":número do item impresso no começo da linha,"name":"nome legível do produto","qty":numero,"price":valor da coluna TOTAL da linha (antes do desconto),"discount":desconto dessa linha como número positivo (0 se não tem),"kind":"essencial|conveniencia|mimo"}]}
+REGRAS (muito importantes):
+- Transcreva TODOS os itens visíveis, linha por linha, sem pular nenhum. O mesmo produto comprado várias vezes aparece em linhas separadas, cada uma com seu número: liste todas, e só as que estão impressas (não repita nem invente linhas).
+- Cada item tem um número sequencial impresso (01, 02, 03...). Copie em "n". A numeração não tem buracos entre itens visíveis: se você pulou um número, volte e releia.
+- Linha "Desconto (UF: ...) -0,30" pertence ao item logo ACIMA dela: coloque 0.30 em "discount" desse item e deixe "price" com o valor original da linha. Não crie item para linha de desconto.
+- Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1 e price = 13.82. Item "10 UN x 2,99 ... 29,90": qty = 10 e price = 29.90.
+- Copie os números como estão impressos; não some, não estime. Ponto como decimal. Ignore cabeçalho, CNPJ e QR code.
+- "conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta). "mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto.
+- Se não for uma nota, devolva {"error":"não parece uma nota"}.${part ? `
+- Esta imagem é só UM PEDAÇO da nota. Liste só as linhas que aparecem nela; o que não aparece (loja, data, totais) fica null. Linha cortada na borda da imagem: ignore (ela aparece inteira no pedaço vizinho).` : ''}`;
 }
-function tidyReceipt(out) {
-  const raw = (out.items || []).filter(i => i && i.name);
-  // mesma linha vista em duas fotos (mesmo "n"): fica uma só
+async function readOnce(images, model, part, feedback = '') {
+  const imgs = images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }));
+  const text = feedback ? `Releia a nota com atenção. ${feedback}` : (images.length > 1 ? `Leia esta nota (${images.length} fotos, em ordem).` : 'Leia esta nota.');
+  return chat([{ role: 'system', content: receiptSystem(part) }, { role: 'user', content: [{ type: 'text', text }, ...imgs] }], 3500, { model, timeout: 60000 });
+}
+// junta as leituras de cada pedaço: cabeçalho vem do primeiro que tiver, totais do último que tiver
+function mergeReceipt(outs) {
+  const ok = outs.filter(o => o && !o.error);
+  const first = (k) => { for (const o of ok) if (o[k] !== null && o[k] !== undefined && o[k] !== '') return o[k]; return null; };
+  const last = (k) => { for (const o of [...ok].reverse()) if (o[k] !== null && o[k] !== undefined && o[k] !== '') return o[k]; return null; };
+  return { store: first('store'), date: first('date'), category: first('category'),
+    count_printed: last('count_printed'), total_bruto: last('total_bruto'), discount_total: last('discount_total'), total: last('total'),
+    items: ok.flatMap(o => o.items || []) };
+}
+function tidyReceipt(m) {
   const seen = new Set(), items = [];
-  for (const i of raw) {
+  for (const i of (m.items || []).filter(i => i && i.name)) {
     const n = Math.round(+i.n) || null;
-    if (n) { if (seen.has(n)) continue; seen.add(n); }
-    items.push({ n, name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: money(i.price),
+    if (n) { if (seen.has(n)) continue; seen.add(n); }          // mesmo número em duas fotos = um item só
+    const gross = money(i.price), disc = Math.min(Math.abs(money(i.discount)), gross);
+    items.push({ n, name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: money(gross - disc), disc,
       kind: ['essencial', 'conveniencia', 'mimo'].includes(i.kind) ? i.kind : 'essencial' });
   }
   items.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
-  const printed = Math.round(+out.count_printed) || null, sum = money(items.reduce((a, i) => a + i.price, 0));
-  const total = money(+out.total || sum);
+  const printed = Math.round(+m.count_printed) || null, sum = money(items.reduce((a, i) => a + i.price, 0));
+  const bruto = num(m.total_bruto), dTot = num(m.discount_total);
+  const printedTotal = num(m.total) ?? (bruto !== null && dTot !== null ? money(bruto - dTot) : bruto);
   const top = Math.max(printed || 0, ...items.map(i => i.n || 0));
   const missing = []; for (let n = 1; n <= top; n++) if (!seen.has(n)) missing.push(n);
-  const diff = money(total - sum);
+  const diff = printedTotal !== null ? money(printedTotal - sum) : 0;
   const ok = !missing.length && (!printed || items.length === printed) && Math.abs(diff) <= 0.05;
-  return { items, total, sum, printed, missing, diff, ok, out };
+  return { items, sum, total: printedTotal ?? sum, printed, missing, diff, ok, verified: ok && (!!printed || printedTotal !== null), m };
 }
+const badness = (t) => t.missing.length * 10 + (t.printed ? Math.abs(t.items.length - t.printed) * 10 : 0) + Math.abs(t.diff);
 async function readReceipt(input) {
   if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
-  const images = (Array.isArray(input) ? input : [input]).filter(Boolean);
-  const imgs = images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }));
-  const sys = { role: 'system', content: receiptSystem(images.length > 1) };
-  const first = { role: 'user', content: [{ type: 'text', text: images.length > 1 ? `Leia esta nota (${images.length} fotos, em ordem).` : 'Leia esta nota.' }, ...imgs] };
-  const opt = { model: RECEIPT_MODEL(), timeout: 90000 }, tokens = 4000 + 1500 * (images.length - 1);
-  const out = await chat([sys, first], tokens, opt);
-  if (out.error) throw Object.assign(new Error('Não consegui ler: ' + out.error), { status: 422 });
-  let best = tidyReceipt(out);
-  // conferiu e faltou algo: segunda leitura, dizendo exatamente o que falta
-  if (!best.ok && best.items.length) {
-    const why = [best.missing.length ? `faltam os itens de número ${best.missing.join(', ')}` : '',
-      best.printed && best.items.length !== best.printed ? `a nota diz ${best.printed} itens e você listou ${best.items.length}` : '',
-      Math.abs(best.diff) > 0.05 ? `a soma dos seus itens é R$ ${best.sum.toFixed(2)} mas o valor a pagar é R$ ${best.total.toFixed(2)}` : ''].filter(Boolean).join('; ');
+  const images = (Array.isArray(input) ? input : [input]).filter(Boolean), many = images.length > 1;
+  let best = null;
+  // foto única: modelo barato primeiro; se a conferência fechar, acabou
+  if (!many) {
     try {
-      const out2 = await chat([sys, first, { role: 'assistant', content: JSON.stringify(out) },
-        { role: 'user', content: `Conferi sua leitura e ${why}. Releia as imagens com atenção, linha por linha, e devolva a lista COMPLETA e corrigida, no mesmo formato JSON.` }], tokens, opt);
-      if (!out2.error) {
-        const t2 = tidyReceipt(out2), bad = (t) => t.missing.length * 10 + Math.abs(t.printed ? t.items.length - t.printed : 0) * 10 + Math.abs(t.diff);
-        if (t2.items.length && bad(t2) < bad(best)) best = t2;
-      }
-    } catch { /* fica com a primeira leitura */ }
+      const o = await readOnce(images, MODEL(), false);
+      if (!o.error) { const t = tidyReceipt(mergeReceipt([o])); if (t.verified) best = t; }
+    } catch { /* vai para o modelo forte */ }
   }
-  const o = best.out;
-  return { store: String(o.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(o.date || '') ? o.date : null,
-    total: best.total, category: o.category || 'Mercado',
-    items: best.items.map(({ n, ...i }) => i),
+  if (!best) {
+    const model = RECEIPT_MODEL();
+    const outs = await Promise.all(images.map(img => readOnce([img], model, many)));
+    if (outs.every(o => o.error)) throw Object.assign(new Error('Não consegui ler: ' + outs[0].error), { status: 422 });
+    best = tidyReceipt(mergeReceipt(outs));
+    // ainda não fechou: leitura de reforço com tudo junto, só aproveitada para preencher o que falta
+    if (!best.ok && best.items.length) {
+      const why = [best.missing.length ? `faltam os itens de número ${best.missing.join(', ')}` : '',
+        best.printed && best.items.length < best.printed ? `a nota diz ${best.printed} itens e foram lidos ${best.items.length}` : '',
+        Math.abs(best.diff) > 0.05 ? `a soma dos itens (já com descontos) é R$ ${best.sum.toFixed(2)} e o valor a pagar é R$ ${best.total.toFixed(2)}` : ''].filter(Boolean).join('; ');
+      try {
+        const o2 = await readOnce(images, model, many, `Conferi a leitura anterior e ${why}. Leia linha por linha, principalmente esses números.`);
+        if (!o2.error) {
+          const have = new Set(best.items.map(i => i.n)), extra = (o2.items || []).filter(i => i && !have.has(Math.round(+i.n) || -1));
+          const t2 = tidyReceipt({ ...best.m, count_printed: best.m.count_printed ?? o2.count_printed, total: best.m.total ?? o2.total,
+            total_bruto: best.m.total_bruto ?? o2.total_bruto, discount_total: best.m.discount_total ?? o2.discount_total,
+            items: [...best.m.items, ...extra] });
+          if (badness(t2) < badness(best)) best = t2;
+        }
+      } catch { /* fica com a leitura anterior */ }
+    }
+  }
+  const m = best.m;
+  return { store: String(m.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : null,
+    total: best.total, category: m.category || 'Mercado',
+    items: best.items.map(({ n, disc, ...i }) => i),
     check: { ok: best.ok, read: best.items.length, printed: best.printed, missing: best.missing, diff: best.diff } };
 }
 
@@ -244,4 +273,4 @@ Escreva 2 ou 3 frases: reconheça o momento sem drama, dê UMA ação concreta p
   return String(out.text || '').slice(0, 600);
 }
 
-module.exports = { advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };
+module.exports = { _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };
