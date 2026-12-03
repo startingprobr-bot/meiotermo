@@ -873,7 +873,13 @@ function txForm(t = null, preset = {}) {
       close();
       if (f.date.slice(0, 7) !== S.ym && !t) { S.ym = f.date.slice(0, 7); if (S.tab === 'home') renderHome(); else go('home'); }
       else if (S.tab === 'home') loadMonth(); else go('home');
-      if (!t) setTimeout(() => tipCard(r.id), 700);
+      if (!t) {
+        // mostra onde o lançamento caiu: o saldo do banco só muda se ele foi para a conta certa e está pago
+        if (r.account) toast(`${ic('wallet')} ${esc(r.account.name)} agora tem <b>${brl(r.account.balance)}</b>`, { ms: 4500 });
+        else if (r.noAccount) toast('⚠️ Ficou <b>sem conta</b>: nenhum banco mudou. Toque no lançamento para escolher a conta.', { ms: 6000 });
+        else if (r.unpaid) toast('Ficou em “a pagar”: o saldo do banco só muda quando marcar como pago.', { ms: 5500 });
+        setTimeout(() => tipCard(r.id), 700);
+      }
     } catch (err) { oops(err); btn.disabled = false; }
   };
 }

@@ -433,7 +433,9 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
   const catEmoji = /^[hi]:/.test(cat?.emoji || '') ? '' : (cat?.emoji || ''); // ícone de linha não vai no texto do aviso
   notifyOthers(fid, m.id, `${m.emoji} ${m.name} lançou ${t.type === 'in' ? 'uma entrada' : ''} ${catEmoji} ${t.description} · ${brl(t.amount)}`.replace(/\s+/g, ' '), firstId)
     .catch(console.error);
-  res.json({ id: firstId });
+  // diz em qual conta caiu e quanto ela tem agora (ou que ficou sem conta)
+  const acc = t.account_id && t.paid ? (await accountsOf(fid)).find(a => a.id === t.account_id) : null;
+  res.json({ id: firstId, account: acc ? { name: acc.name, balance: acc.balance } : null, noAccount: !t.account_id, unpaid: !t.paid });
 }));
 
 // Repetições sem fim: mantém sempre ~12 meses à frente, copiando o último da série
