@@ -1045,7 +1045,7 @@ async function openTx(id, opts = {}) {
 const refresh = () => { if (S.tab === 'home') loadMonth(); if (S.bill?.el.isConnected) S.bill.re(); };
 
 // ---------- Nota fiscal ----------
-function shrink(file, max = 1600) {
+function shrink(file, max = 2000) {
   return new Promise((ok, no) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
@@ -1077,6 +1077,15 @@ async function addShots(files) {
   S.shots = { el, add: (more) => { shots.push(...more.slice(0, MAX_SHOTS - shots.length)); paint(); } };
   S.shots.add(added);
 }
+// A IA conferiu com o que está impresso na nota (qtd. de itens e valor a pagar). Se não fechou, avisa em vez de calar.
+function receiptWarn(c) {
+  if (!c || c.ok) return '';
+  const bits = [];
+  if (c.printed && c.read !== c.printed) bits.push(`li ${c.read} de ${c.printed} itens`);
+  if (c.missing?.length) bits.push(`faltam os nº ${c.missing.slice(0, 8).join(', ')}`);
+  if (Math.abs(c.diff) > 0.05) bits.push(`${c.diff > 0 ? 'faltam' : 'sobram'} ${brl(Math.abs(c.diff))} na soma`);
+  return `<p class="rc-warn">⚠️ Conferi com a nota e não fechou: ${bits.join(' · ') || 'a soma não bate'}. Tire outra foto da parte que faltou ou ajuste o valor antes de lançar.</p>`;
+}
 async function scanReceipt(shots, el, close) {
   el.innerHTML = `<h2>Lendo a nota…${closeBtn}</h2><div class="scan"><img src="${shots[0]}" alt="Nota"></div>
     <div class="thinking" style="justify-content:center"><span class="dots"><i></i><i></i><i></i></span> Separando os itens para você${shots.length > 1 ? ` (${shots.length} fotos)` : ''}</div>`;
@@ -1087,6 +1096,7 @@ async function scanReceipt(shots, el, close) {
     const cat = S.categories.find(c => c.kind === 'out' && c.name.toLowerCase() === String(r.category).toLowerCase()) || S.categories.find(c => c.name === 'Mercado');
     el.innerHTML = `<div class="grab"></div><h2>Achei ${r.items.length} itens${closeBtn}</h2>
       <div class="det-head out"><div class="emo">${emo(cat?.emoji || 'h:Invoice01')}</div><div class="val num">- ${brl(r.total)}</div><p>${esc(r.store)}${r.date ? ' · ' + shortDate(r.date) : ''}</p></div>
+      ${receiptWarn(r.check)}
       <div id="rcHost">${receiptHtml(r, true)}</div>
       <div id="spHost">${splitHtml(r.items, 'meio')}</div>
       <button class="btn out" id="go">${ic('receipt')} Lançar ${brl(r.total)}</button>

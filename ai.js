@@ -1,13 +1,15 @@
 // IA mediadora (GPT). A chave fica só no servidor. Sem chave, o app usa dicas prontas para não travar.
 const KEY = () => process.env.OPENAI_API_KEY;
 const MODEL = () => process.env.OPENAI_MODEL || 'gpt-4o-mini';
+// Ler nota fiscal (texto miúdo, muitas linhas) pede um modelo mais forte que o das conversas
+const RECEIPT_MODEL = () => process.env.OPENAI_RECEIPT_MODEL || 'gpt-4o';
 
-async function chat(messages, maxTokens = 600) {
+async function chat(messages, maxTokens = 600, opt = {}) {
   const r = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
-    body: JSON.stringify({ model: MODEL(), messages, response_format: { type: 'json_object' }, max_completion_tokens: maxTokens }),
-    signal: AbortSignal.timeout(45000),
+    body: JSON.stringify({ model: opt.model || MODEL(), messages, response_format: { type: 'json_object' }, max_completion_tokens: maxTokens }),
+    signal: AbortSignal.timeout(opt.timeout || 45000),
   });
   if (!r.ok) throw new Error(`OpenAI ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const j = await r.json();
@@ -67,28 +69,74 @@ function clean(o) {
   };
 }
 
-// Lê a(s) foto(s) de uma nota fiscal e devolve os itens. Nota longa = várias fotos, em ordem, da mesma nota
+// Lê a(s) foto(s) de uma nota fiscal e devolve os itens. Nota longa = várias fotos, em ordem, da mesma nota.
+// Depois de ler, CONFERE com o que está impresso na nota (qtd. de itens, numeração sem buracos, soma = valor a pagar)
+// e, se faltou algo, pede uma segunda leitura apontando o que falta.
+const money = (v) => Math.round((+v || 0) * 100) / 100;
+function receiptSystem(many) {
+  return `Você transcreve cupons fiscais brasileiros (NFC-e/DANFE) a partir de fotos. Responda só JSON:
+{"store":"nome do estabelecimento","date":"AAAA-MM-DD ou null","total":valor final pago (VALOR A PAGAR),"count_printed":número impresso em "QTD. TOTAL DE ITENS" ou null se não aparece,
+"category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
+"items":[{"n":número do item impresso no começo da linha (01, 02, 03...),"name":"nome legível do produto","qty":numero,"price":valor final da linha,"kind":"essencial|conveniencia|mimo"}]}
+REGRAS DE LEITURA (muito importante):
+- Transcreva TODOS os itens, linha por linha, sem pular nenhum. O mesmo produto comprado mais de uma vez aparece em linhas separadas, cada uma com seu número: liste todas.
+- Cada item tem um número sequencial impresso (01, 02, 03...). Copie em "n". A numeração não tem buracos: se você pulou um número, volte e leia de novo.
+- Linha "Desconto" pertence ao item logo acima: price = valor da linha menos o desconto.
+- Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1 e price = valor final da linha (13,82). Item "10 UN x 2,99": qty = 10 e price = total da linha.
+- Não some, não estime, não invente: só o que está impresso. Use ponto como decimal. Ignore cabeçalho, CNPJ, QR code e rodapé.
+- "conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta).
+"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto.
+Se não for uma nota, devolva {"error":"não parece uma nota"}.${many ? `
+As imagens são partes consecutivas (de cima para baixo) da MESMA nota. Junte tudo numa resposta só. Onde uma foto termina e a seguinte começa pode haver linhas repetidas: o número "n" identifica o item, então conte cada número uma única vez. Loja e data costumam estar na primeira foto; "QTD. TOTAL DE ITENS" e "VALOR A PAGAR" na última.` : ''}`;
+}
+function tidyReceipt(out) {
+  const raw = (out.items || []).filter(i => i && i.name);
+  // mesma linha vista em duas fotos (mesmo "n"): fica uma só
+  const seen = new Set(), items = [];
+  for (const i of raw) {
+    const n = Math.round(+i.n) || null;
+    if (n) { if (seen.has(n)) continue; seen.add(n); }
+    items.push({ n, name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: money(i.price),
+      kind: ['essencial', 'conveniencia', 'mimo'].includes(i.kind) ? i.kind : 'essencial' });
+  }
+  items.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
+  const printed = Math.round(+out.count_printed) || null, sum = money(items.reduce((a, i) => a + i.price, 0));
+  const total = money(+out.total || sum);
+  const top = Math.max(printed || 0, ...items.map(i => i.n || 0));
+  const missing = []; for (let n = 1; n <= top; n++) if (!seen.has(n)) missing.push(n);
+  const diff = money(total - sum);
+  const ok = !missing.length && (!printed || items.length === printed) && Math.abs(diff) <= 0.05;
+  return { items, total, sum, printed, missing, diff, ok, out };
+}
 async function readReceipt(input) {
-  const images = (Array.isArray(input) ? input : [input]).filter(Boolean);
   if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
-  const out = await chat([
-    { role: 'system', content: `Você lê fotos de cupons/notas fiscais brasileiras. Responda só JSON:
-{"store":"nome do estabelecimento","date":"AAAA-MM-DD ou null","total":numero,"category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
-"items":[{"name":"nome legível do produto","qty":numero,"price":preço total do item,"kind":"essencial|conveniencia|mimo"}]}
-"conveniencia" = pronto/processado/porcionado que sai mais caro que fazer em casa (salada de fruta pronta, água em garrafinha, refeição pronta).
-"mimo" = doce, guloseima, bebida alcoólica, refrigerante, petisco. "essencial" = o resto. Use ponto como decimal. Se não for uma nota, devolva {"error":"não parece uma nota"}.
-${images.length > 1 ? 'As imagens são partes consecutivas (de cima para baixo) da MESMA nota, que é longa. Junte tudo numa resposta só. Onde uma foto termina e a outra começa pode haver linhas repetidas: conte cada item uma única vez. "total" é o total impresso na nota (normalmente na última parte); loja e data costumam estar na primeira.' : ''}` },
-    { role: 'user', content: [{ type: 'text', text: images.length > 1 ? `Leia esta nota (${images.length} fotos, em ordem).` : 'Leia esta nota.' },
-      ...images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }))] },
-  ], 2500 + 1500 * (images.length - 1));
+  const images = (Array.isArray(input) ? input : [input]).filter(Boolean);
+  const imgs = images.map(url => ({ type: 'image_url', image_url: { url, detail: 'high' } }));
+  const sys = { role: 'system', content: receiptSystem(images.length > 1) };
+  const first = { role: 'user', content: [{ type: 'text', text: images.length > 1 ? `Leia esta nota (${images.length} fotos, em ordem).` : 'Leia esta nota.' }, ...imgs] };
+  const opt = { model: RECEIPT_MODEL(), timeout: 90000 }, tokens = 4000 + 1500 * (images.length - 1);
+  const out = await chat([sys, first], tokens, opt);
   if (out.error) throw Object.assign(new Error('Não consegui ler: ' + out.error), { status: 422 });
-  const items = (out.items || []).filter(i => i && i.name).map(i => ({
-    name: String(i.name).slice(0, 80), qty: +i.qty || 1, price: Math.round((+i.price || 0) * 100) / 100,
-    kind: ['essencial', 'conveniencia', 'mimo'].includes(i.kind) ? i.kind : 'essencial',
-  }));
-  const total = +out.total || items.reduce((a, i) => a + i.price, 0);
-  return { store: String(out.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(out.date || '') ? out.date : null,
-    total: Math.round(total * 100) / 100, category: out.category || 'Mercado', items };
+  let best = tidyReceipt(out);
+  // conferiu e faltou algo: segunda leitura, dizendo exatamente o que falta
+  if (!best.ok && best.items.length) {
+    const why = [best.missing.length ? `faltam os itens de número ${best.missing.join(', ')}` : '',
+      best.printed && best.items.length !== best.printed ? `a nota diz ${best.printed} itens e você listou ${best.items.length}` : '',
+      Math.abs(best.diff) > 0.05 ? `a soma dos seus itens é R$ ${best.sum.toFixed(2)} mas o valor a pagar é R$ ${best.total.toFixed(2)}` : ''].filter(Boolean).join('; ');
+    try {
+      const out2 = await chat([sys, first, { role: 'assistant', content: JSON.stringify(out) },
+        { role: 'user', content: `Conferi sua leitura e ${why}. Releia as imagens com atenção, linha por linha, e devolva a lista COMPLETA e corrigida, no mesmo formato JSON.` }], tokens, opt);
+      if (!out2.error) {
+        const t2 = tidyReceipt(out2), bad = (t) => t.missing.length * 10 + Math.abs(t.printed ? t.items.length - t.printed : 0) * 10 + Math.abs(t.diff);
+        if (t2.items.length && bad(t2) < bad(best)) best = t2;
+      }
+    } catch { /* fica com a primeira leitura */ }
+  }
+  const o = best.out;
+  return { store: String(o.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(o.date || '') ? o.date : null,
+    total: best.total, category: o.category || 'Mercado',
+    items: best.items.map(({ n, ...i }) => i),
+    check: { ok: best.ok, read: best.items.length, printed: best.printed, missing: best.missing, diff: best.diff } };
 }
 
 // Conversa livre: a pessoa pergunta qualquer coisa sobre o dinheiro do casal
