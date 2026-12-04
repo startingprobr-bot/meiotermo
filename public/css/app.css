@@ -945,3 +945,15 @@ a.btn { text-decoration: none; }
 .shot button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 13px; border: 0; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; padding: 0; }
 .shot button svg { width: 14px; height: 14px; }
 .rc-warn { margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; background: #fff3d6; color: #7a4b00; font-weight: 700; font-size: 13px; line-height: 1.35; }
+
+/* Filtro da lista de lançamentos: por conta e por tipo */
+.fbar { padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.fbar .fb-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; padding: 2px 0; }
+.fbar .fb-row::-webkit-scrollbar { display: none; }
+.fbar .chip { flex: none; font-size: 12.5px; padding: 7px 11px; background: var(--bg, #f6f4fb); }
+.fbar .chip.on { background: var(--lav-l); }
+.fbar .chip .ix, .fbar .chip img { width: 16px; height: 16px; }
+.fb-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; font-weight: 700; color: var(--soft); padding-top: 4px; }
+.fb-sum svg { width: 15px; height: 15px; vertical-align: -3px; }
+.fb-sum .in svg, .fb-sum .in b { color: var(--mint-d); } .fb-sum .out svg, .fb-sum .out b { color: var(--peach-d); }
+.fb-clear { margin-left: auto; font-size: 12px; font-weight: 800; color: var(--muted); display: inline-flex; align-items: center; gap: 3px; }

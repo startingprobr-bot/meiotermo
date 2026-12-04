@@ -500,6 +500,11 @@ app.get('/api/tx/:id', auth, wrap(async (req, res) => {
     const [[r]] = await pool.query('SELECT store,total,items,conv FROM receipts WHERE id=?', [t.receipt_id]);
     if (r) t.receipt = { store: r.store, total: r.total, items: JSON.parse(r.items), conv: r.conv || 'essencial' };
   }
+  if (t.xfer) { // transferência: as duas contas (de onde saiu e para onde foi)
+    const [px] = await pool.query('SELECT type,account_id FROM txs WHERE family_id=? AND xfer=?', [req.session.fid, t.xfer]);
+    t.xfer_from = px.find(p => p.type === 'out')?.account_id || null;
+    t.xfer_to = px.find(p => p.type === 'in')?.account_id || null;
+  }
   const [[a]] = await pool.query('SELECT body FROM advice WHERE tx_id=? AND member_id=?', [t.id, req.session.mid]);
   t.advice = a ? JSON.parse(a.body) : null;
   if (t.advice) t.advice.rating = await myRating(t.id, req.session.mid);
@@ -507,7 +512,7 @@ app.get('/api/tx/:id', auth, wrap(async (req, res) => {
 }));
 app.put('/api/tx/:id', auth, wrap(async (req, res) => {
   const old = await ownTx(req);
-  if (old.xfer) throw bad('Transferência não se edita: apague e lance de novo');
+  if (old.xfer) throw bad('Transferência se edita pela tela de transferência');
   const t = await txInput(req.session.fid, req.body);
   const sql = 'UPDATE txs SET type=?,amount=?,description=?,category_id=?,account_id=? WHERE ';
   const vals = [t.type, t.amount, t.description, t.category_id, t.account_id];
@@ -517,8 +522,7 @@ app.put('/api/tx/:id', auth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 // Transferência entre contas: duas pontas (sai de uma, entra na outra). Não conta como gasto nem como renda.
-app.post('/api/transfer', auth, wrap(async (req, res) => {
-  const m = await me(req), fid = m.family_id, b = req.body;
+async function xferInput(fid, b) {
   const amount = Math.round(+b.amount * 100) / 100;
   if (!(amount > 0)) throw bad('Coloque o valor');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date))) throw bad('Data inválida');
@@ -526,10 +530,24 @@ app.post('/api/transfer', auth, wrap(async (req, res) => {
   const from = accs.find(a => a.id === +b.from), to = accs.find(a => a.id === +b.to);
   if (!from || !to) throw bad('Escolha as duas contas');
   if (from.id === to.id) throw bad('Escolha contas diferentes');
-  const x = crypto.randomBytes(6).toString('hex'), paid = b.date <= today() ? 1 : 0;
+  return { amount, date: b.date, from, to, paid: b.date <= today() ? 1 : 0 };
+}
+app.post('/api/transfer', auth, wrap(async (req, res) => {
+  const m = await me(req), fid = m.family_id, x = await xferInput(fid, req.body);
+  const code = crypto.randomBytes(6).toString('hex');
   const q = 'INSERT INTO txs (family_id,member_id,type,date,amount,description,account_id,paid,xfer) VALUES (?,?,?,?,?,?,?,?,?)';
-  await pool.query(q, [fid, m.id, 'out', b.date, amount, `Transferência para ${to.name}`.slice(0, 120), from.id, paid, x]);
-  await pool.query(q, [fid, m.id, 'in', b.date, amount, `Transferência de ${from.name}`.slice(0, 120), to.id, paid, x]);
+  await pool.query(q, [fid, m.id, 'out', x.date, x.amount, `Transferência para ${x.to.name}`.slice(0, 120), x.from.id, x.paid, code]);
+  await pool.query(q, [fid, m.id, 'in', x.date, x.amount, `Transferência de ${x.from.name}`.slice(0, 120), x.to.id, x.paid, code]);
+  res.json({ ok: true });
+}));
+// Editar a transferência: muda as duas pontas juntas (valor, data e as contas)
+app.put('/api/transfer/:id', auth, wrap(async (req, res) => {
+  const t = await ownTx(req), fid = req.session.fid;
+  if (!t.xfer) throw bad('Esse lançamento não é uma transferência');
+  const x = await xferInput(fid, req.body);
+  const q = 'UPDATE txs SET date=?,amount=?,description=?,account_id=?,paid=? WHERE family_id=? AND xfer=? AND type=?';
+  await pool.query(q, [x.date, x.amount, `Transferência para ${x.to.name}`.slice(0, 120), x.from.id, x.paid, fid, t.xfer, 'out']);
+  await pool.query(q, [x.date, x.amount, `Transferência de ${x.from.name}`.slice(0, 120), x.to.id, x.paid, fid, t.xfer, 'in']);
   res.json({ ok: true });
 }));
 app.patch('/api/tx/:id/paid', auth, wrap(async (req, res) => {

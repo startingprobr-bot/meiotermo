@@ -1,5 +1,5 @@
 // Tindin · app (celular e computador)
-const S = { tab: 'home', ym: null, data: null };
+const S = { tab: 'home', ym: null, data: null, filter: { acc: null, type: 'all' } };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,6 +27,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   cam: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  filter: '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   left: '<path d="M15 6l-6 6 6 6"/>', right: '<path d="M9 6l6 6-6 6"/>',
@@ -341,7 +342,9 @@ function renderHome() {
     </section>
     <section>
       <div class="section-t"><h3>Lançamentos</h3><span class="grow"></span><span id="count" style="color:var(--muted);font-weight:800;font-size:13px"></span>
+        <button class="sel-btn" id="filtB" aria-label="Filtrar lançamentos">${ic('filter')} <span>Filtrar</span></button>
         <button class="sel-btn" id="selB" aria-label="Selecionar vários">${ic('check')} <span>Selecionar</span></button></div>
+      <div id="fbar" class="hide"></div>
       <div id="feed"><div class="card list"><div class="empty"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
     </section>
   </div>`;
@@ -369,6 +372,7 @@ function renderHome() {
   $('#pend').onclick = () => { Sound.play('tap'); pendingSheet(); };
   $('#editBoxes').onclick = () => { Sound.play('tap'); boxesSheet(); };
   $('#selB').onclick = () => { Sound.play('tap'); S.sel ? endSelect() : startSelect(); };
+  $('#filtB').onclick = () => { Sound.play('tap'); S.filterOpen = !S.filterOpen; paintFilter(); };
   S.sel = null; $('.bulk')?.remove(); $('.nav')?.classList.remove('hide');
   $('#inst').classList.toggle('hide', installed() || localStorage.getItem('mt-install') === 'later');
   $('#inst').onclick = (e) => { if (e.target.closest('#instX')) { localStorage.setItem('mt-install', 'later'); $('#inst').remove(); return; } installApp(); };
@@ -392,7 +396,7 @@ async function loadMonth() {
   if (d.accounts) S.accounts = d.accounts.map(a => ({ ...(S.accounts.find(x => x.id === a.id) || {}), ...a }));
   renderAccBal(s.saldo);
   renderBoxes(d.boxes, s.entrou);
-  renderFeed(d.txs);
+  paintFilter(); // filtro por conta/tipo: desenha a barra e a lista já filtrada
   // a lista do mês novo entra deslizando do lado de onde veio (o próximo mês vem da direita, o anterior da esquerda)
   feedEl.style.transition = ''; feedEl.style.transform = ''; feedEl.style.opacity = '';
   if (S.slide) { feedEl.classList.remove('in-r', 'in-l'); void feedEl.offsetWidth; feedEl.classList.add(S.slide > 0 ? 'in-r' : 'in-l'); S.slide = 0; }
@@ -560,7 +564,7 @@ function startSelect() {
   document.body.append(bar);
   $('#selX', bar).onclick = () => { Sound.play('tap'); endSelect(); };
   $('#selAll', bar).onclick = () => {
-    const all = (S.data?.txs || []).map(t => t.id);
+    const all = (S.view || S.data?.txs || []).map(t => t.id);
     S.sel = new Set(S.sel.size === all.length ? [] : all); Sound.play('tap'); paintSelect();
   };
   $$('.bulk-a button', bar).forEach(b => b.onclick = () => bulkAction(b.dataset.a, b));
@@ -575,7 +579,7 @@ function paintSelect() {
   if (!S.sel) return;
   $('#feed')?.classList.add('selecting'); $('#selB')?.classList.add('on');
   $$('#feed .tx').forEach(x => x.classList.toggle('sel', (x.dataset.ids ? x.dataset.ids.split(',').map(Number) : [+x.dataset.id]).every(id => S.sel.has(id))));
-  const n = S.sel.size, all = (S.data?.txs || []).length;
+  const n = S.sel.size, all = (S.view || S.data?.txs || []).length;
   $('#selN').textContent = n ? `${n} ${n === 1 ? 'selecionado' : 'selecionados'}` : 'Toque nos lançamentos';
   $('#selAll').textContent = n && n === all ? 'Desmarcar' : 'Marcar todos';
   $$('.bulk-a button').forEach(b => { b.disabled = !n; });
@@ -617,8 +621,49 @@ function bulkAction(a, btn) {
     $$('[data-p]', el).forEach(b => b.onclick = async () => { if (await bulkSend('paid', b.dataset.p === '1')) close(); });
   }
 }
+// ---------- Filtro da lista: por conta e por tipo (saídas, entradas, transferências) ----------
+const filterOn = () => !!(S.filter.acc || S.filter.type !== 'all');
+function filterTxs(txs) {
+  const { acc, type } = S.filter;
+  // transferência: entra se qualquer uma das pontas for da conta (as duas pontas ficam juntas numa linha)
+  const xs = acc ? new Set(txs.filter(t => t.xfer && t.account_id === acc).map(t => t.xfer)) : null;
+  return txs.filter(t => {
+    if (acc && (t.xfer ? !xs.has(t.xfer) : t.account_id !== acc)) return false;
+    if (type === 'xfer') return !!t.xfer;
+    if (type !== 'all') return !t.xfer && t.type === type;
+    return true;
+  });
+}
+function paintFilter() {
+  const bar = $('#fbar'); if (!bar) return;
+  const F = S.filter, on = filterOn(), open = S.filterOpen || on;
+  if (F.acc && !S.accounts.some(a => a.id === F.acc)) F.acc = null;
+  $('#filtB')?.classList.toggle('on', on);
+  bar.classList.toggle('hide', !open);
+  const txs = S.data?.txs || [], view = filterTxs(txs);
+  S.view = view;
+  if (open) {
+    // totais do que está na tela (transferência não conta como gasto nem como renda)
+    const sum = (k) => view.filter(t => !t.xfer && t.type === k).reduce((a, t) => a + +t.amount, 0);
+    const accName = F.acc ? S.accounts.find(a => a.id === F.acc)?.name : null;
+    bar.innerHTML = `<div class="card fbar">
+      <div class="chips fb-row"><button class="chip ${!F.acc ? 'on' : ''}" data-acc="">Todas as contas</button>${S.accounts.map(a => `<button class="chip ${F.acc === a.id ? 'on' : ''}" data-acc="${a.id}">${emo(a.emoji)} ${esc(a.name)}</button>`).join('')}</div>
+      <div class="chips fb-row">${[['all', 'Tudo'], ['out', 'Saídas'], ['in', 'Entradas'], ['xfer', 'Transferências']].map(([k, n]) => `<button class="chip ${F.type === k ? 'on' : ''}" data-ty="${k}">${n}</button>`).join('')}</div>
+      ${on ? `<div class="fb-sum"><span>${accName ? 'Em <b>' + esc(accName) + '</b>' : 'No filtro'}:</span>
+        <span class="out">${ic('out')} saiu <b class="num">${brl(sum('out'))}</b></span><span class="in">${ic('in')} entrou <b class="num">${brl(sum('in'))}</b></span>
+        <button class="fb-clear" id="fbX">${ic('x')} limpar</button></div>` : ''}</div>`;
+    $$('[data-acc]', bar).forEach(b => b.onclick = () => { F.acc = +b.dataset.acc || null; Sound.play('tap'); vibrate(6); paintFilter(); });
+    $$('[data-ty]', bar).forEach(b => b.onclick = () => { F.type = b.dataset.ty; Sound.play('tap'); vibrate(6); paintFilter(); });
+    $('#fbX', bar)?.addEventListener('click', () => { S.filter = { acc: null, type: 'all' }; S.filterOpen = false; Sound.play('tap'); paintFilter(); });
+  }
+  if (S.data) renderFeed(view);
+}
 function renderFeed(txs) {
   $('#count').textContent = txs.length ? `${txs.length} ${txs.length === 1 ? 'item' : 'itens'}` : '';
+  if (!txs.length && filterOn() && S.data?.txs?.length) {
+    $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-ic">${ic('filter')}</span><b>Nada com esse filtro em ${MONTHS_L[+S.ym.slice(5) - 1]}</b></div></div>`;
+    return;
+  }
   if (!txs.length) {
     $('#feed').innerHTML = `<div class="card"><div class="empty"><span class="big-ic">${ic('leaf')}</span><b>Nada lançado em ${MONTHS_L[+S.ym.slice(5) - 1]} ainda</b><p style="margin:6px 0 16px">Toque no <b>+</b> para lançar ou na <b>câmera</b> para ler uma nota.</p>
       <div class="btns"><button class="btn ghost sm" id="startIni">${ic('wallet')} Quanto temos hoje</button><button class="btn ghost sm" id="startImp">${ic('download')} Importar extrato</button><button class="btn ghost sm" id="startBill">${ic('receipt')} Lançar fatura</button></div></div></div>`;
@@ -712,17 +757,18 @@ const DRAFT = 'mt-draft';
 const readDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT)); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch { return null; } };
 
 // Transferência: de uma conta para outra, valor e data. Não conta como gasto nem como renda.
-function transferSheet() {
+// ed: transferência que já existe ({ id, from, to, amount, date }) para editar
+function transferSheet(ed = null) {
   if (S.accounts.length < 2) return toast('Para transferir, cadastre pelo menos 2 contas');
   const def = defaultAccount(), other = S.accounts.find(a => a.id !== def);
-  const f = { from: def, to: other.id, cents: 0, date: todayStr() };
-  const { el, close } = sheet(`<div class="txf"><h2>Transferir entre contas${closeBtn}</h2>
-    <div class="seg three xfer" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button><button data-t="xfer" class="on">${ic('repeat')} Transf.</button></div>
+  const f = ed ? { from: ed.from, to: ed.to, cents: Math.round(ed.amount * 100), date: ed.date } : { from: def, to: other.id, cents: 0, date: todayStr() };
+  const { el, close } = sheet(`<div class="txf"><h2>${ed ? 'Editar transferência' : 'Transferir entre contas'}${closeBtn}</h2>
+    <div class="seg three xfer ${ed ? 'hide' : ''}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button><button data-t="xfer" class="on">${ic('repeat')} Transf.</button></div>
     <div class="amount out" id="amt"><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <div class="frow-t"><span>Sai de</span></div><div id="fromD"></div>
     <div class="frow-t"><span>Vai para</span></div><div id="toD"></div>
     <div class="chips dates-c" id="dates"></div>
-    <div class="save-bar"><button class="btn out" id="save">${ic('repeat')} Transferir</button></div></div>`);
+    <div class="save-bar"><button class="btn out" id="save">${ic(ed ? 'check' : 'repeat')} ${ed ? 'Salvar' : 'Transferir'}</button></div></div>`);
   $$('#seg [data-t="out"], #seg [data-t="in"]', el).forEach(b => b.onclick = () => { Sound.play('pop'); close(); setTimeout(() => txForm(null, { type: b.dataset.t }), 230); });
   const val = $('#val', el), fmt = () => { val.value = brl(f.cents / 100); }; fmt();
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); };
@@ -740,7 +786,11 @@ function transferSheet() {
   $('#save', el).onclick = async () => {
     if (!f.cents) return toast('Coloque o valor');
     if (f.from === f.to) return toast('Escolha contas diferentes');
-    try { await api('/api/transfer', { body: { from: f.from, to: f.to, amount: f.cents / 100, date: f.date } }); Sound.play('save'); close(); refresh(); toast(`${ic('repeat')} Transferido ${brl(f.cents / 100)}`); }
+    const body = { from: f.from, to: f.to, amount: f.cents / 100, date: f.date };
+    try {
+      if (ed) await api('/api/transfer/' + ed.id, { method: 'PUT', body }); else await api('/api/transfer', { body });
+      Sound.play('save'); close(); refresh(); toast(ed ? `${ic('check')} Transferência atualizada` : `${ic('repeat')} Transferido ${brl(f.cents / 100)}`);
+    }
     catch (e) { oops(e); }
   };
 }
@@ -1013,7 +1063,6 @@ async function openTx(id, opts = {}) {
       <div><span>Situação</span><button class="switch ${t.paid ? 'on' : ''}" id="tp" style="width:auto;padding:0;background:none"><b id="tpT">${t.paid ? 'Pago' : 'A pagar'}</b><i></i></button></div>
     </div>
     <div class="btns"><button class="btn ghost" id="ed">${ic('edit')} Editar</button><button class="btn danger" id="dl">${ic('trash')} Apagar</button></div>`);
-  if (t.xfer) $('#ed', el)?.remove();
   if (t.receipt) {
     const onConv = async (conv) => { try { await api(`/api/tx/${id}/split`, { method: 'PATCH', body: { conv } }); t.receipt.conv = conv; refresh(); } catch (e) { oops(e); } };
     const paint = () => {
@@ -1037,7 +1086,7 @@ async function openTx(id, opts = {}) {
     try { const r = await api(`/api/tx/${id}/paid`, { method: 'PATCH' }); b.classList.toggle('on', r.paid); $('#tpT', el).textContent = r.paid ? 'Pago' : 'A pagar'; Sound.play(r.paid ? (t.type === 'in' ? 'in' : 'out') : 'tap'); refresh(); }
     catch (err) { oops(err); }
   };
-  $('#ed', el).onclick = () => { close(); setTimeout(() => txForm(t), 230); };
+  $('#ed', el).onclick = () => { close(); setTimeout(() => t.xfer ? transferSheet({ id: t.id, from: t.xfer_from, to: t.xfer_to, amount: t.amount, date: t.date }) : txForm(t), 230); };
   // Apaga direto, sem pergunta. Se faz parte de parcelas/repetições, os botões viram "só esta" e "esta e as próximas".
   const del = async (scope = '') => {
     try { await api(`/api/tx/${id}${scope}`, { method: 'DELETE' }); Sound.play('del'); close(); refresh(); toast(`${ic('trash')} Apagado`); } catch (err) { oops(err); }
