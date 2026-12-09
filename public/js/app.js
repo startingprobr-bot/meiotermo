@@ -341,9 +341,9 @@ function renderHome() {
       <div class="boxes" id="boxes"></div>
     </section>
     <section>
-      <div class="section-t"><h3>Lançamentos</h3><span class="grow"></span><span id="count" style="color:var(--muted);font-weight:800;font-size:13px"></span>
-        <button class="sel-btn" id="filtB" aria-label="Filtrar lançamentos">${ic('filter')} <span>Filtrar</span></button>
-        <button class="sel-btn" id="selB" aria-label="Selecionar vários">${ic('check')} <span>Selecionar</span></button></div>
+      <div class="section-t"><h3>Lançamentos</h3><span class="grow"></span><span id="count" style="white-space:nowrap;color:var(--muted);font-weight:800;font-size:13px"></span>
+        <button class="sel-btn" id="filtB" aria-label="Filtrar lançamentos">${ic('filter')}</button>
+        <button class="sel-btn" id="selB" aria-label="Selecionar vários">${ic('check')}</button></div>
       <div id="fbar" class="hide"></div>
       <div id="feed"><div class="card list"><div class="empty"><span class="dots"><i></i><i></i><i></i></span></div></div></div>
     </section>

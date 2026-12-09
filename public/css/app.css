@@ -541,8 +541,8 @@ details.fold[open] > summary span::after { transform: rotate(-135deg) translateY
 
 /* seleção em massa */
 .section-t .grow { flex: 1; }
-.sel-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; padding: 6px 10px; border-radius: 12px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
-.sel-btn svg { width: 16px; height: 16px; }
+.sel-btn { display: inline-flex; align-items: center; margin-left: 8px; padding: 7px 9px; flex: none; border-radius: 12px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.sel-btn svg { width: 18px; height: 18px; }
 .sel-btn.on { background: var(--lav-l); }
 .selecting .tx .tick { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none; border: 2px solid #D9D1E6; color: transparent; transition: all .2s var(--ease); }
 .selecting .tx .tick svg { width: 15px; height: 15px; stroke-width: 3; }
