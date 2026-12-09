@@ -203,6 +203,24 @@ async function boot() {
     }).catch(() => {});
   }
   route();
+  setTimeout(dueSheet, 900);
+}
+// Ao abrir o app: se há conta para hoje (ou atrasada), uma janela chama a atenção. Uma vez por dia.
+async function dueSheet() {
+  const day = todayStr();
+  if (localStorage.getItem('mt-due-day') === day || $('#sheets').children.length) return;
+  let txs; try { ({ txs } = await api('/api/pending')); } catch { return; }
+  const now = txs.filter(t => dueOf(t) === 'now'), soon = txs.filter(t => dueOf(t) === 'soon');
+  if (!now.length) return;
+  localStorage.setItem('mt-due-day', day);
+  const sum = now.reduce((a, t) => a + t.amount, 0);
+  const { el, close } = sheet(`<div class="due-hero"><span class="due-bell">${ic('bell')}</span><h2>${now.length === 1 ? 'Tem 1 conta para pagar' : `Tem ${now.length} contas para pagar`}</h2>
+    <p>Hoje ou já vencidas · <b>${brl(sum)}</b></p></div>
+    <div class="card list">${now.map((t, i) => txRow(t, i)).join('')}</div>
+    ${soon.length ? `<p class="due-sub">Amanhã vence</p><div class="card list">${soon.map((t, i) => txRow(t, i)).join('')}</div>` : ''}
+    <button class="btn" id="dueOk" style="margin-top:12px">Entendi</button>`);
+  $('#dueOk', el).onclick = close; bindRows(el);
+  Sound.play('pop'); vibrate([20, 60, 20]);
 }
 function route() {
   const m = location.hash.match(/^#tx\/(\d+)/);
@@ -453,12 +471,15 @@ function renderBoxes(boxes, income) {
   requestAnimationFrame(() => requestAnimationFrame(() => $$('#boxes .bar i').forEach(i => i.style.width = i.dataset.w + '%')));
 }
 
+// vencimento: 'now' = vence hoje ou já passou, 'soon' = vence amanhã (só saída ainda não paga)
+const dueOf = (t) => t.paid || t.type !== 'out' || t.xfer ? '' : t.date <= todayStr() ? 'now' : t.date === shiftDay(todayStr(), 1) ? 'soon' : '';
+const DUE_TAG = { now: (t) => `<span class="tag due">${ic('bell')} ${t.date < todayStr() ? 'atrasado' : 'vence hoje'}</span>`, soon: () => '<span class="tag soon">vence amanhã</span>' };
 function txRow(t, i = 0) {
-  const who = memberOf(t.member_id);
-  return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
+  const who = memberOf(t.member_id), due = dueOf(t);
+  return `<button class="tx ${t.type} ${t.paid ? '' : 'unpaid'} ${due ? 'due-' + due : ''}" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 35}ms">
     <span class="tick">${ic('check')}</span><div class="emo tn-${tone(t.box, t.type)}">${emo(t.cat_emoji || (t.type === 'in' ? 'h:MoneyReceive01' : 'h:MoneySend01'))}<div class="avatar sm" style="background:${who.color}">${esc(who.emoji)}</div></div>
     <div class="mid"><b>${esc(t.description)}</b><small>${esc(t.cat || 'Sem categoria')}${t.account ? ' · ' + esc(t.account) : ''}
-      ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : t.open_end ? `<span class="tag">${ic('repeat')} todo mês</span>` : ''}${t.paid ? '' : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
+      ${t.group_total ? `<span class="tag">${t.group_idx}/${t.group_total}</span>` : t.open_end ? `<span class="tag">${ic('repeat')} todo mês</span>` : ''}${t.paid ? '' : due ? DUE_TAG[due](t) : '<span class="tag wait">a pagar</span>'}${t.receipt_id ? `<span class="tag nota">${ic('receipt')} nota</span>` : ''}</small></div>
     <div class="val num">${t.type === 'in' ? '+' : '-'} ${brl(t.amount)}</div></button>`;
 }
 // Transferência na lista: uma linha só (as duas pontas juntas), sem mexer em gasto nem renda
