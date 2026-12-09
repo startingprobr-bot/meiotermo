@@ -1,5 +1,5 @@
 // Tindin · app (celular e computador)
-const S = { tab: 'home', ym: null, data: null, filter: { acc: null, type: 'all' } };
+const S = { tab: 'home', ym: null, data: null, filter: { acc: null, type: 'all', cat: null } };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -643,13 +643,14 @@ function bulkAction(a, btn) {
   }
 }
 // ---------- Filtro da lista: por conta e por tipo (saídas, entradas, transferências) ----------
-const filterOn = () => !!(S.filter.acc || S.filter.type !== 'all');
+const filterOn = () => !!(S.filter.acc || S.filter.cat || S.filter.type !== 'all');
 function filterTxs(txs) {
-  const { acc, type } = S.filter;
+  const { acc, type, cat } = S.filter;
   // transferência: entra se qualquer uma das pontas for da conta (as duas pontas ficam juntas numa linha)
   const xs = acc ? new Set(txs.filter(t => t.xfer && t.account_id === acc).map(t => t.xfer)) : null;
   return txs.filter(t => {
     if (acc && (t.xfer ? !xs.has(t.xfer) : t.account_id !== acc)) return false;
+    if (cat && (t.xfer || (cat === -1 ? t.category_id : t.category_id !== cat))) return false; // -1 = sem categoria
     if (type === 'xfer') return !!t.xfer;
     if (type !== 'all') return !t.xfer && t.type === type;
     return true;
@@ -668,14 +669,14 @@ function paintFilter() {
     const sum = (k) => view.filter(t => !t.xfer && t.type === k).reduce((a, t) => a + +t.amount, 0);
     const accName = F.acc ? S.accounts.find(a => a.id === F.acc)?.name : null;
     bar.innerHTML = `<div class="card fbar">
-      <div class="chips fb-row"><button class="chip ${!F.acc ? 'on' : ''}" data-acc="">Todas as contas</button>${S.accounts.map(a => `<button class="chip ${F.acc === a.id ? 'on' : ''}" data-acc="${a.id}">${emo(a.emoji)} ${esc(a.name)}</button>`).join('')}</div>
-      <div class="chips fb-row">${[['all', 'Tudo'], ['out', 'Saídas'], ['in', 'Entradas'], ['xfer', 'Transferências']].map(([k, n]) => `<button class="chip ${F.type === k ? 'on' : ''}" data-ty="${k}">${n}</button>`).join('')}</div>
+      <div class="fb-sel"><select data-f="acc" aria-label="Conta"><option value="">Todas as contas</option>${S.accounts.map(a => `<option value="${a.id}" ${F.acc === a.id ? 'selected' : ''}>${esc(emoT(a.emoji))} ${esc(a.name)}</option>`).join('')}</select>
+        <select data-f="type" aria-label="Tipo">${[['all', 'Tudo'], ['out', 'Saídas'], ['in', 'Entradas'], ['xfer', 'Transferências']].map(([k, n]) => `<option value="${k}" ${F.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <select data-f="cat" aria-label="Categoria"><option value="">Todas as categorias</option><option value="-1" ${F.cat === -1 ? 'selected' : ''}>Sem categoria</option>${S.categories.map(c => `<option value="${c.id}" ${F.cat === c.id ? 'selected' : ''}>${esc(emoT(c.emoji))} ${esc(c.name)}</option>`).join('')}</select></div>
       ${on ? `<div class="fb-sum"><span>${accName ? 'Em <b>' + esc(accName) + '</b>' : 'No filtro'}:</span>
         <span class="out">${ic('out')} saiu <b class="num">${brl(sum('out'))}</b></span><span class="in">${ic('in')} entrou <b class="num">${brl(sum('in'))}</b></span>
         <button class="fb-clear" id="fbX">${ic('x')} limpar</button></div>` : ''}</div>`;
-    $$('[data-acc]', bar).forEach(b => b.onclick = () => { F.acc = +b.dataset.acc || null; Sound.play('tap'); vibrate(6); paintFilter(); });
-    $$('[data-ty]', bar).forEach(b => b.onclick = () => { F.type = b.dataset.ty; Sound.play('tap'); vibrate(6); paintFilter(); });
-    $('#fbX', bar)?.addEventListener('click', () => { S.filter = { acc: null, type: 'all' }; S.filterOpen = false; Sound.play('tap'); paintFilter(); });
+    $$('[data-f]', bar).forEach(x => x.onchange = () => { F[x.dataset.f] = x.dataset.f === 'type' ? x.value : +x.value || null; Sound.play('tap'); paintFilter(); });
+    $('#fbX', bar)?.addEventListener('click', () => { S.filter = { acc: null, type: 'all', cat: null }; S.filterOpen = false; Sound.play('tap'); paintFilter(); });
   }
   if (S.data) renderFeed(view);
 }

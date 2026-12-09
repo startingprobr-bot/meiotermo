@@ -286,5 +286,20 @@ async function renderCharts(host) {
       ${where}</div>
     <div class="card chart"><h3>Entrou e saiu nos últimos 6 meses</h3>${flow}</div>`;
   bindTip(host, '.hbar', (el) => { const c = cats[+el.dataset.i]; return `<b>${esc(c.name)}</b>${brl(c.v)} · ${Math.round(c.v / total * 100)}% do que saiu<br><small>${c.n} ${c.n === 1 ? 'lançamento' : 'lançamentos'}${c.box ? ' · caixinha ' + esc(boxName(c.box)) : ''}</small>`; });
+  // toque numa barra: mostra logo abaixo os lançamentos daquela categoria no mês
+  let box = null;
+  $$('.hbar', host).forEach(el => el.addEventListener('click', async () => {
+    const c = cats[+el.dataset.i], on = el.classList.contains('on');
+    $$('.hbar.on', host).forEach(x => x.classList.remove('on')); box?.remove();
+    if (on) return;
+    el.classList.add('on');
+    const ids = c.other ? rest.map(r => r.id) : [c.id];
+    let txs; try { ({ txs } = await api('/api/month?ym=' + d.ym)); } catch (e) { return oops(e); }
+    const list = txs.filter(t => t.type === 'out' && !t.xfer && ids.some(i => i ? t.category_id === i : !t.category_id));
+    box = document.createElement('div'); box.className = 'card chart';
+    box.innerHTML = `<h3>${esc(c.name)} · ${brl(list.reduce((a, t) => a + +t.amount, 0))}</h3><div class="list">${list.map((t, i) => txRow(t, i)).join('') || '<div class="empty"><b>Nada aqui</b></div>'}</div>`;
+    host.querySelector('.card.chart').after(box); bindRows(box);
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }));
   bindTip(host, '.col', (el) => { const m = d.months[+el.dataset.i]; return `<b>${MONTHS_L[+m.ym.slice(5) - 1]} de ${m.ym.slice(0, 4)}</b>Entrou ${brl(m.entrou)}<br>Saiu ${brl(m.saiu)}<br><small>Sobrou ${brl(m.entrou - m.saiu)}</small>`; });
 }
