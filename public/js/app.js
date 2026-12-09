@@ -812,8 +812,10 @@ function txForm(t = null, preset = {}) {
     <div class="seg${t ? '' : ' three'} ${f.type}" id="seg"><button data-t="out">${ic('out')} Saiu</button><button data-t="in">${ic('in')} Entrou</button>${t ? '' : `<button data-t="xfer">${ic('repeat')} Transf.</button>`}</div>
     <div class="amount ${f.type}" id="amt"><small id="amtT" class="hide">valor de cada parcela</small><input id="val" inputmode="numeric" autocomplete="off" aria-label="Valor"></div>
     <input id="desc" class="desc" maxlength="120" placeholder="O que foi? Ex.: Feira do sábado" aria-label="O que foi?" value="${esc(f.description)}">
-    <div class="frow-t"><span>Categoria</span><small id="sugT"></small></div>
+    <div class="frow-t"><span>Categoria <button type="button" id="catAdd" class="chip" aria-label="Nova categoria" style="padding:0 8px;margin-left:4px">+</button></span><small id="sugT"></small></div>
+    <div id="newCat" class="hide addrow" style="grid-template-columns:1fr auto;margin:0 0 8px"></div>
     <div id="cats"></div>
+    <div id="saveTo" class="hide"><div class="frow-t"><span>Guardar em qual conta?</span><small>assim o dinheiro não some</small></div><div id="saveToD"></div></div>
     <div class="chips dates-c" id="dates"></div>
     <div id="accs"></div>
     ${t ? '' : `<div class="chips frow-c" id="rep">
@@ -835,7 +837,7 @@ function txForm(t = null, preset = {}) {
   const paint = () => {
     $('#seg', el).className = `seg${t ? '' : ' three'} ${f.type}`; $('#amt', el).className = `amount ${f.type}`;
     $$('#seg button', el).forEach(b => b.classList.toggle('on', b.dataset.t === f.type));
-    catDD.setItems(catItems([f.type])); f.category_id = catDD.get();
+    catDD.setItems(catItems([f.type])); f.category_id = catDD.get(); paintSave?.();
     $('#paidT', el).textContent = f.paid ? (f.type === 'in' ? 'O dinheiro já caiu' : 'Já saiu da conta') : (f.type === 'in' ? 'Ainda vai entrar' : 'Fica em "a pagar"');
     $('#save', el).className = `btn ${f.type}`;
     $('#save', el).innerHTML = t ? 'Salvar alterações' : f.type === 'in' ? `${ic('in')} Lançar entrada` : `${ic('out')} Lançar saída`;
@@ -851,8 +853,25 @@ function txForm(t = null, preset = {}) {
   let manual = draft ? !!draft.manual : !!f.category_id, sugTimer;
   const sugT = (txt) => { $('#sugT', el).innerHTML = txt ? `${ic('spark')} ${txt}` : ''; };
   const catDD = dropSel($('#cats', el), { items: catItems([f.type]), value: f.category_id, placeholder: 'Escolher categoria',
-    onChange: (id) => { f.category_id = id; manual = true; sugT(''); } });
+    onChange: (id) => { f.category_id = id; manual = true; sugT(''); paintSave(); } });
   dropSel($('#accs', el), { items: accItems(), value: f.account_id, placeholder: 'Escolher conta', onChange: (id) => { f.account_id = id; } });
+  // guardar: pergunta em qual conta o dinheiro fica (vira transferência, então não some do total)
+  const isSave = () => !t && f.type === 'out' && S.categories.find(c => c.id === f.category_id)?.box === 'guardar' && S.accounts.length > 1;
+  const saveDD = dropSel($('#saveToD', el), { items: accItems(), placeholder: 'Escolher conta (ex.: Poupança)' });
+  const paintSave = () => $('#saveTo', el).classList.toggle('hide', !isSave());
+  $('#catAdd', el).onclick = () => {
+    const nc = $('#newCat', el); Sound.play('tap');
+    nc.innerHTML = `<input id="ncN" maxlength="40" placeholder="Nome da nova categoria" aria-label="Nome da categoria"><button type="button" class="btn sm" id="ncOk">Criar</button>` +
+      (f.type === 'out' ? `<select id="ncB" style="grid-column:1/-1">${boxOptions('essencial')}</select>` : '');
+    nc.classList.remove('hide'); $('#ncN', el).focus();
+    $('#ncOk', el).onclick = async () => {
+      try {
+        const r = await api('/api/categories', { body: { name: $('#ncN', el).value, kind: f.type, box: $('#ncB', el)?.value } });
+        Object.assign(S, await api('/api/me')); nc.classList.add('hide');
+        catDD.setItems(catItems([f.type])); catDD.set(r.id); f.category_id = r.id; manual = true; sugT(''); paintSave(); Sound.play('save');
+      } catch (e) { oops(e); }
+    };
+  };
   const SRC = { memoria: 'sugerida pela memória', nome: 'sugerida pelo nome', palavra: 'sugerida pelo nome', ia: 'sugerida pela IA' };
   $('#desc', el).oninput = (e) => {
     clearTimeout(sugTimer); if (manual) return;
@@ -861,7 +880,7 @@ function txForm(t = null, preset = {}) {
       try {
         const r = await api('/api/suggest', { body: { d, kind: f.type } });
         if (manual || !r.category_id || $('#desc', el).value.trim() !== d) return;
-        f.category_id = r.category_id; catDD.set(r.category_id); sugT(SRC[r.source] || 'sugerida');
+        f.category_id = r.category_id; catDD.set(r.category_id); sugT(SRC[r.source] || 'sugerida'); paintSave();
       } catch { /* sem sugestão, tudo bem */ }
     }, 450);
   };
@@ -914,7 +933,11 @@ function txForm(t = null, preset = {}) {
     const body = { type: f.type, amount: total() / 100, date: f.date, category_id: f.category_id, account_id: f.account_id, paid: f.paid,
       description: $('#desc', el).value, repeat: { mode: f.repeat, n: nVal(), open: f.repeat === 'monthly' && f.open }, receipt, scope };
     try {
-      const r = await api(t ? `/api/tx/${t.id}` : '/api/tx', { method: t ? 'PUT' : 'POST', body });
+      const dest = isSave() ? saveDD.get() : null;
+      if (isSave() && !dest) { btn.disabled = false; return toast('Escolha em qual conta o dinheiro fica guardado'); }
+      if (dest && (dest === f.account_id || !f.account_id)) { btn.disabled = false; return toast('Escolha a conta de onde sai e outra para guardar'); }
+      const r = dest ? await api('/api/transfer', { body: { from: f.account_id, to: dest, amount: total() / 100, date: f.date, category_id: f.category_id } })
+        : await api(t ? `/api/tx/${t.id}` : '/api/tx', { method: t ? 'PUT' : 'POST', body });
       saved = true; if (isNew) localStorage.removeItem(DRAFT);
       if (f.account_id) localStorage.setItem('mt-last-acc', f.account_id);
       const isPiggy = S.categories.find(c => c.id === f.category_id)?.box === 'guardar';
@@ -928,7 +951,7 @@ function txForm(t = null, preset = {}) {
         if (r.account) toast(`${ic('wallet')} ${esc(r.account.name)} agora tem <b>${brl(r.account.balance)}</b>`, { ms: 4500 });
         else if (r.noAccount) toast('⚠️ Ficou <b>sem conta</b>: nenhum banco mudou. Toque no lançamento para escolher a conta.', { ms: 6000 });
         else if (r.unpaid) toast('Ficou em “a pagar”: o saldo do banco só muda quando marcar como pago.', { ms: 5500 });
-        setTimeout(() => tipCard(r.id), 700);
+        if (r.id) setTimeout(() => tipCard(r.id), 700);
       }
     } catch (err) { oops(err); btn.disabled = false; }
   };

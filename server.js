@@ -535,9 +535,11 @@ async function xferInput(fid, b) {
 app.post('/api/transfer', auth, wrap(async (req, res) => {
   const m = await me(req), fid = m.family_id, x = await xferInput(fid, req.body);
   const code = crypto.randomBytes(6).toString('hex');
-  const q = 'INSERT INTO txs (family_id,member_id,type,date,amount,description,account_id,paid,xfer) VALUES (?,?,?,?,?,?,?,?,?)';
-  await pool.query(q, [fid, m.id, 'out', x.date, x.amount, `Transferência para ${x.to.name}`.slice(0, 120), x.from.id, x.paid, code]);
-  await pool.query(q, [fid, m.id, 'in', x.date, x.amount, `Transferência de ${x.from.name}`.slice(0, 120), x.to.id, x.paid, code]);
+  // guardar: a ponta que sai leva a categoria da caixinha Guardar (conta na meta); a que entra é o dinheiro guardado
+  const [[g]] = await pool.query("SELECT id FROM categories WHERE id=? AND family_id=? AND box='guardar'", [+req.body.category_id || 0, fid]);
+  const q = 'INSERT INTO txs (family_id,member_id,type,date,amount,description,account_id,paid,xfer,category_id) VALUES (?,?,?,?,?,?,?,?,?,?)';
+  await pool.query(q, [fid, m.id, 'out', x.date, x.amount, `Transferência para ${x.to.name}`.slice(0, 120), x.from.id, x.paid, code, g?.id || null]);
+  await pool.query(q, [fid, m.id, 'in', x.date, x.amount, `Transferência de ${x.from.name}`.slice(0, 120), x.to.id, x.paid, code, null]);
   res.json({ ok: true });
 }));
 // Editar a transferência: muda as duas pontas juntas (valor, data e as contas)
