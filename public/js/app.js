@@ -58,7 +58,7 @@ async function api(url, opts = {}) {
   const r = await fetch(url, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !url.startsWith('/api/auth')) { renderAuth(); throw new Error('login'); }
-  if (!r.ok) throw new Error(j.error || 'Não deu certo. Tente de novo.');
+  if (!r.ok) throw new Error(j.error || `Não deu certo (erro ${r.status}). Tente de novo.`);
   return j;
 }
 

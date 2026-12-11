@@ -46,22 +46,28 @@ function parse(html) {
 }
 
 // http/https puro: o fetch do Node manda cabeçalhos extras (sec-fetch-*) e o firewall da Fazenda responde "Request Rejected"
-function get(url, hops = 4) {
+function get(url, hops = 4, until = Date.now() + 15000) {
   return new Promise((ok, no) => {
     const lib = url.startsWith('https:') ? require('https') : require('http');
-    const req = lib.get(url, { timeout: 20000, headers: {
+    const req = lib.get(url, { timeout: 10000, headers: {
       'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
       Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } }, (r) => {
-      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops) {
-        r.resume();
-        const next = checkUrl(new URL(r.headers.location, url).href); // redirecionamento também só para gov.br
-        return next ? get(next, hops - 1).then(ok, no) : no(new Error('redirect'));
-      }
-      if (r.statusCode !== 200) { r.resume(); return no(new Error('status ' + r.statusCode)); }
-      let b = ''; r.setEncoding('utf8'); r.on('data', (d) => { b += d; }); r.on('end', () => ok(b)); r.on('error', no);
+      try {
+        if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops) {
+          r.resume(); clearTimeout(cap);
+          const next = checkUrl(new URL(r.headers.location, url).href); // redirecionamento também só para gov.br
+          return next ? get(next, hops - 1, until).then(ok, no) : no(new Error('redirect'));
+        }
+        if (r.statusCode !== 200) { r.resume(); return no(new Error('status ' + r.statusCode)); }
+        let b = ''; r.setEncoding('utf8');
+        r.on('data', (d) => { b += d; if (b.length > 3e6) req.destroy(new Error('grande demais')); });
+        r.on('end', () => { clearTimeout(cap); ok(b); }); r.on('error', no);
+      } catch (e) { req.destroy(e); }
     });
+    // prazo total (não só tempo parado): o proxy do servidor derruba a chamada se a Fazenda ficar enrolando
+    const cap = setTimeout(() => req.destroy(new Error('timeout')), Math.max(1000, until - Date.now()));
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', no);
+    req.on('error', (e) => { clearTimeout(cap); no(e); });
   });
 }
 
