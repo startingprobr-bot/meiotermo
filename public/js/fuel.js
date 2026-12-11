@@ -58,7 +58,7 @@ function fuelForm(d) {
       <label>Litros<input class="desc" id="fLit" inputmode="decimal" placeholder="35,2"></label>
       <label>Valor total<input class="desc" id="fTot" inputmode="decimal" placeholder="207,00"></label>
       <label>Km do painel<input class="desc" id="fKm" inputmode="numeric" placeholder="45200"></label></div>
-    <label class="fuel-chk"><input type="checkbox" id="fFull" checked> Encheu o tanque <small>(precisa para calcular o consumo)</small></label>
+    <label class="fuel-chk"><input type="checkbox" id="fFull" checked><span>Tanque cheio</span></label>
     <div class="frow-t"><span>Carro</span></div>
     <select class="desc" id="fCar">${d.cars.map(c => opt(c.id, c.name, c.id === f.car_id)).join('')}${opt(0, d.cars.length ? '+ Outro carro' : 'Cadastrar o carro', !d.cars.length)}</select>
     <input class="desc ${d.cars.length ? 'hide' : ''}" id="fCarN" maxlength="40" placeholder="Apelido do carro (ex.: Uno da Maria)" style="margin-top:6px">
