@@ -1218,7 +1218,14 @@ async function qrReceipt() {
   try {
     const r = await api('/api/receipt/qr', { body: { url } });
     if (el.isConnected) showReceipt(r, el, close);
-  } catch (e) { oops(e); close(); }
+  } catch (e) {
+    if (!el.isConnected) return;
+    // não deu pela Fazenda: mostra o motivo e já oferece a foto (a câmera precisa de um toque, por isso os botões)
+    el.innerHTML = `<h2>Não deu pelo QR Code${closeBtn}</h2><p class="hint">${esc(e.message)}</p>
+      <div class="btns"><button class="btn out" id="qCam">${ic('cam')} Tirar foto da nota</button><button class="btn ghost" id="qGal">${ic('gallery')} Da galeria</button></div>`;
+    $('#qCam', el).onclick = () => { close(); $('#camInput').click(); };
+    $('#qGal', el).onclick = () => { close(); $('#galInput').click(); };
+  }
 }
 // Câmera ao vivo lendo um código (QR da nota ou código de barras). Devolve o texto lido, ou null se fechou.
 // Usa o leitor do próprio celular (BarcodeDetector); onde não tem (iPhone), o jsQR, só para QR Code.

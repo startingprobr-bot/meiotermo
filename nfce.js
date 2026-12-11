@@ -28,7 +28,7 @@ function parse(html) {
     const total = br(text(pick(r, /class="valor"[^>]*>([\s\S]*?)<\/span>/i)));
     return name && total ? { n: k + 1, code: code && /[1-9]/.test(code) ? code : undefined, name: name.slice(0, 80), qty: qty || 1, unit, unit_price: unitPrice || total, gross: total } : null;
   }).filter(Boolean);
-  if (!items.length) throw Object.assign(new Error('Não achei os itens na página da Fazenda. Use a foto da nota.'), { status: 422 });
+  if (!items.length) throw Object.assign(new Error(`Não achei os itens na página da Fazenda ("${text(pick(html, /<title[^>]*>([\s\S]*?)<\/title>/i) || html.slice(0, 300)).slice(0, 60)}"). Use a foto.`), { status: 422 });
   const store = text(pick(html, /class="txtTopo"[^>]*>([\s\S]*?)<\/div>/i)) || 'Compra';
   const all = text(html);
   const cnpj = (all.match(/CNPJ:?\s*([\d./-]{14,18})/i) || [])[1]?.replace(/\D/g, '') || null;
@@ -69,7 +69,8 @@ async function readQr(url) {
   const u = checkUrl(url);
   if (!u) throw Object.assign(new Error('Esse QR Code não é de uma nota fiscal (NFC-e).'), { status: 400 });
   let html;
-  try { html = await get(u); } catch { throw Object.assign(new Error('O site da Fazenda não respondeu. Tente de novo ou use a foto.'), { status: 502 }); }
+  // o motivo vai na mensagem para dar para diagnosticar pelo print (timeout, status 403, ECONNRESET…)
+  try { html = await get(u); } catch (e) { throw Object.assign(new Error(`O site da Fazenda não respondeu (${e.code || e.message}). Use a foto.`), { status: 502 }); }
   return parse(html);
 }
 
