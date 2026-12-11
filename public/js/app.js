@@ -914,7 +914,11 @@ function txForm(t = null, preset = {}) {
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
   $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); setTimeout(() => {
-    const { el: pick, close: c2 } = sheet(`<h2>Ler uma nota${closeBtn}</h2><div class="btns"><button class="btn ghost" id="pCam">${ic('cam')} Tirar foto</button><button class="btn ghost" id="pGal">${ic('gallery')} Da galeria</button></div>`);
+    const { el: pick, close: c2 } = sheet(`<h2>Ler uma nota${closeBtn}</h2><button class="btn out" id="pQr">${ic('receipt')} Ler o QR Code</button>
+      <p class="hint">O mais certinho: os valores vêm direto da Fazenda.</p>
+      <div class="btns"><button class="btn ghost" id="pCam">${ic('cam')} Tirar foto</button><button class="btn ghost" id="pGal">${ic('gallery')} Da galeria</button></div>
+      <p class="hint">Nota sem QR Code (mercadinho)? Tire a foto que eu leio.</p>`);
+    $('#pQr', pick).onclick = () => { c2(); setTimeout(qrReceipt, 230); };
     $('#pCam', pick).onclick = () => { c2(); $('#camInput').click(); }; $('#pGal', pick).onclick = () => { c2(); $('#galInput').click(); };
   }, 230); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
@@ -1196,11 +1200,65 @@ async function scanReceipt(shots, el, close) {
   try {
     const r = await api('/api/receipt/read', { body: { images: shots } });
     if (!el.isConnected) return;
+    showReceipt(r, el, close);
+  } catch (e) {
+    oops(e);
+    if (el.isConnected && S.shots?.el === el) { el.innerHTML = `<h2>Fotos da nota${closeBtn}</h2><div id="shotHost"></div>`; S.shots.add([]); } else close();
+  }
+}
+// Nota pelo QR Code: a câmera lê o código e o servidor busca os itens exatos na Fazenda
+async function qrReceipt() {
+  const url = await scanCode(['qr_code'], 'Aponte para o QR Code da nota');
+  if (!url) return;
+  const { el, close } = sheet(`<h2>Buscando a nota…${closeBtn}</h2><div class="thinking" style="justify-content:center"><span class="dots"><i></i><i></i><i></i></span> Pegando os itens na Fazenda</div>`);
+  try {
+    const r = await api('/api/receipt/qr', { body: { url } });
+    if (el.isConnected) showReceipt(r, el, close);
+  } catch (e) { oops(e); close(); }
+}
+// Câmera ao vivo lendo um código (QR da nota ou código de barras). Devolve o texto lido, ou null se fechou.
+// Usa o leitor do próprio celular (BarcodeDetector); onde não tem (iPhone), o jsQR, só para QR Code.
+let jsQrReady = null;
+const loadJsQr = () => jsQrReady ||= new Promise((ok, no) => {
+  const s = document.createElement('script'); s.src = '/vendor/jsQR.js'; s.onload = ok; s.onerror = () => { jsQrReady = null; no(new Error('Não consegui abrir o leitor')); }; document.head.append(s);
+});
+function scanCode(formats, title) {
+  return new Promise(async (done) => {
+    let stream = null, finished = false;
+    const finish = (v) => { if (finished) return; finished = true; stream?.getTracks().forEach(t => t.stop()); close(); done(v); };
+    const { el, close } = sheet(`<h2>${esc(title)}${closeBtn}</h2><div class="scanbox"><video playsinline muted></video><i></i></div><p class="hint" id="scT">Abrindo a câmera…</p>`, { onClose: () => finish(null) });
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+    catch { toast('Não consegui abrir a câmera. Libere o acesso a ela ou use a foto.', { ms: 5000 }); return finish(null); }
+    if (finished) { stream.getTracks().forEach(t => t.stop()); return; }
+    const v = $('video', el); v.srcObject = stream; await v.play().catch(() => {});
+    let detect;
+    try {
+      const native = 'BarcodeDetector' in window ? await BarcodeDetector.getSupportedFormats().catch(() => []) : [];
+      if (formats.some(f => native.includes(f))) { const bd = new BarcodeDetector({ formats: formats.filter(f => native.includes(f)) }); detect = async () => (await bd.detect(v))[0]?.rawValue; }
+      else if (formats.includes('qr_code')) {
+        await loadJsQr();
+        const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+        detect = async () => {
+          if (!v.videoWidth) return null;
+          const k = Math.min(1, 1280 / v.videoWidth); c.width = v.videoWidth * k; c.height = v.videoHeight * k; g.drawImage(v, 0, 0, c.width, c.height);
+          return jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data;
+        };
+      } else { toast('Este celular não lê código de barras pela câmera.', { ms: 5000 }); return finish(null); }
+    } catch (e) { oops(e); return finish(null); }
+    $('#scT', el).textContent = 'Segure firme, com o código inteiro no quadrado';
+    while (!finished) {
+      try { const x = await detect(); if (x) { vibrate(30); Sound.play('pop'); return finish(x); } } catch { /* quadro ruim, tenta o próximo */ }
+      await new Promise(r => setTimeout(r, 180));
+    }
+  });
+}
+function showReceipt(r, el, close) {
+  try {
     Sound.play('advice');
     const cat = S.categories.find(c => c.kind === 'out' && c.name.toLowerCase() === String(r.category).toLowerCase()) || S.categories.find(c => c.name === 'Mercado');
     el.innerHTML = `<div class="grab"></div><h2>Achei ${r.items.length} itens${closeBtn}</h2>
       <div class="det-head out"><div class="emo">${emo(cat?.emoji || 'h:Invoice01')}</div><div class="val num">- ${brl(r.total)}</div><p>${esc(r.store)}${r.date ? ' · ' + shortDate(r.date) : ''}</p></div>
-      ${receiptWarn(r.check)}
+      ${r.source === 'qr' ? `<p class="rc-ok">${ic('check')} Itens e valores da Fazenda, iguais à nota</p>` : receiptWarn(r.check)}
       <div id="rcHost">${receiptHtml(r, true)}</div>
       <div id="spHost">${splitHtml(r.items, 'meio')}</div>
       <button class="btn out" id="go">${ic('receipt')} Lançar ${brl(r.total)}</button>
@@ -1210,12 +1268,9 @@ async function scanReceipt(shots, el, close) {
     paint();
     $('#go', el).onclick = () => {
       close();
-      setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, total: r.total, items: r.items, conv } }), 230);
+      setTimeout(() => txForm(null, { type: 'out', amount: r.total, date: r.date || todayStr(), category_id: cat?.id, description: r.store, receipt: { store: r.store, cnpj: r.cnpj, total: r.total, items: r.items, conv } }), 230);
     };
-  } catch (e) {
-    oops(e);
-    if (el.isConnected && S.shots?.el === el) { el.innerHTML = `<h2>Fotos da nota${closeBtn}</h2><div id="shotHost"></div>`; S.shots.add([]); } else close();
-  }
+  } catch (e) { oops(e); close(); }
 }
 
 // ---------- Busca e pendências ----------

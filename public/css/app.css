@@ -991,3 +991,9 @@ select.desc { width: 100%; }
 .fuel-h { margin: 16px 4px 6px; font-size: 13px; color: var(--soft); }
 .fuel-row { display: flex; align-items: center; gap: 10px; padding: 10px; }
 .fuel-row .mid { flex: 1; min-width: 0; } .fuel-row small { display: block; color: var(--muted); font-weight: 700; font-size: 12px; }
+/* leitor de código pela câmera */
+.scanbox { position: relative; border-radius: 18px; overflow: hidden; background: #000; aspect-ratio: 3 / 4; max-height: 60vh; margin: 0 auto; }
+.scanbox video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scanbox i { position: absolute; inset: 18% 12%; border: 3px solid rgba(255,255,255,.85); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); }
+.rc-ok { display: flex; align-items: center; gap: 6px; margin: 0 4px 10px; font-size: 13px; font-weight: 800; color: #2F9C77; }
+.rc-ok svg { width: 16px; height: 16px; }

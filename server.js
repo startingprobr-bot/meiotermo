@@ -7,6 +7,7 @@ const path = require('path');
 const webpush = require('web-push');
 const { pool, ensureDatabase, migrate, seedFamily, getSetting, setSetting } = require('./db');
 const ai = require('./ai');
+const nfce = require('./nfce');
 
 const app = express();
 const prod = process.env.NODE_ENV === 'production';
@@ -411,8 +412,8 @@ app.post('/api/tx', auth, wrap(async (req, res) => {
   let viver = null;
   if (req.body.receipt?.items?.length) {
     const r = req.body.receipt, conv = CONV[r.conv] !== undefined ? r.conv : 'meio';
-    const [x] = await pool.query('INSERT INTO receipts (family_id,store,total,items,conv) VALUES (?,?,?,?,?)',
-      [fid, String(r.store || '').slice(0, 120), money(r.total), JSON.stringify(r.items.slice(0, 200).map(({ fixed, ...i }) => i)), conv]);
+    const [x] = await pool.query('INSERT INTO receipts (family_id,store,cnpj,total,items,conv) VALUES (?,?,?,?,?,?)',
+      [fid, String(r.store || '').slice(0, 120), String(r.cnpj || '').replace(/\D/g, '').slice(0, 14) || null, money(r.total), JSON.stringify(r.items.slice(0, 200).map(({ fixed, ...i }) => i)), conv]);
     receiptId = x.insertId;
     viver = viverPart(r.items, conv, t.amount);
     // itens que a pessoa corrigiu na tela de conferência: o app aprende para as próximas notas
@@ -753,6 +754,14 @@ app.delete('/api/fuel/:id', auth, wrap(async (req, res) => {
   if (l.tx_id) await pool.query('DELETE FROM txs WHERE id=? AND family_id=?', [l.tx_id, req.session.fid]);
   await pool.query('DELETE FROM fuel_logs WHERE id=?', [l.id]);
   res.json({ ok: true });
+}));
+// QR Code da NFC-e: itens exatos da página da Fazenda; a IA só classifica (essencial, conveniência, mimo)
+app.post('/api/receipt/qr', auth, wrap(async (req, res) => {
+  const r = await nfce.readQr(req.body.url);
+  const [kinds] = await pool.query('SELECT k,kind FROM item_kinds WHERE family_id=?', [req.session.fid]);
+  r.items.forEach(i => { i.kind = 'essencial'; });
+  await ai.classifyItems(r.items, r.store, Object.fromEntries(kinds.map(x => [x.k, x.kind])));
+  res.json({ ...r, category: 'Mercado', items: r.items.map(({ n, ...i }) => i), check: { ok: true, read: r.items.length, printed: r.items.length, missing: [], diff: 0 }, source: 'qr' });
 }));
 
 // ---- Fatura do cartão ----

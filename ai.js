@@ -79,16 +79,17 @@ const money = (v) => Math.round((+v || 0) * 100) / 100;
 const num = (v) => (v === null || v === undefined || v === '' || !isFinite(+v)) ? null : money(v);
 function receiptSystem(part) {
   return `Você transcreve cupons fiscais brasileiros (NFC-e/DANFE) a partir de foto. Responda só JSON:
-{"store":"nome do estabelecimento ou null","date":"AAAA-MM-DD ou null",
+{"store":"nome do estabelecimento ou null","cnpj":"CNPJ do estabelecimento (só dígitos) ou null","date":"AAAA-MM-DD ou null",
 "count_printed":número em "QTD. TOTAL DE ITENS" ou null,"total_bruto":número em "VALOR TOTAL R$" (antes do desconto) ou null,
 "discount_total":número em "DESCONTO TOTAL" ou null,"total":número em "VALOR A PAGAR" (final) ou null,
 "category":"Mercado|Lanche e delivery|Saúde|Compras|Casa|Transporte|Outros",
-"items":[{"n":número do item impresso no começo da linha,"code":"código de barras/PLU impresso na linha (só dígitos) ou null","name":"nome legível do produto","qty":numero,"price":valor da coluna TOTAL da linha (antes do desconto),"discount":desconto dessa linha como número positivo (0 se não tem)}]}
+"items":[{"n":número do item impresso no começo da linha,"code":"código de barras/PLU impresso na linha (só dígitos) ou null","name":"nome legível do produto","qty":numero,"unit":"UN|KG|L|... unidade impressa","unit_price":valor unitário impresso (VL UNIT, ex.: 52.99 por KG),"price":valor da coluna TOTAL da linha (antes do desconto),"discount":desconto dessa linha como número positivo (0 se não tem)}]}
 REGRAS (muito importantes):
 - Transcreva TODOS os itens visíveis, linha por linha, sem pular nenhum. O mesmo produto comprado várias vezes aparece em linhas separadas, cada uma com seu número: liste todas, e só as que estão impressas (não repita nem invente linhas).
 - Cada item tem um número sequencial impresso (01, 02, 03...). Copie em "n". A numeração não tem buracos entre itens visíveis: se você pulou um número, volte e releia.
 - Linha "Desconto (UF: ...) -0,30" pertence ao item logo ACIMA dela: coloque 0.30 em "discount" desse item e deixe "price" com o valor original da linha. Não crie item para linha de desconto.
-- Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1 e price = 13.82. Item "10 UN x 2,99 ... 29,90": qty = 10 e price = 29.90.
+- Linha "Desconto (VF: 45,80) -8,14": VF é o valor final do item, NÃO o desconto. O desconto é o número negativo (8.14).
+- Item por peso ("0,768 KG x 17,99 ... 13,82"): qty = 1, unit = "KG", unit_price = 17.99 e price = 13.82. Item "10 UN x 2,99 ... 29,90": qty = 10 e price = 29.90.
 - Copie os números como estão impressos; não some, não estime. Ponto como decimal. Ignore cabeçalho, CNPJ e QR code.
 - Se não for uma nota, devolva {"error":"não parece uma nota"}.${part ? `
 - Esta imagem é só UM PEDAÇO da nota. Liste só as linhas que aparecem nela; o que não aparece (loja, data, totais) fica null. Linha cortada na borda da imagem: ignore (ela aparece inteira no pedaço vizinho).` : ''}`;
@@ -114,6 +115,7 @@ function tidyReceipt(m) {
     if (n) { if (seen.has(n)) continue; seen.add(n); }          // mesmo número em duas fotos = um item só
     const gross = money(i.price), disc = Math.min(Math.abs(money(i.discount)), gross);
     items.push({ n, code: String(i.code || '').replace(/\D/g, '').slice(0, 20) || undefined, name: String(i.name).slice(0, 80), qty: +i.qty || 1,
+      unit: String(i.unit || 'UN').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'UN', unit_price: money(i.unit_price) || undefined,
       price: money(gross - disc), disc, kind: 'essencial' });
   }
   items.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
@@ -185,7 +187,7 @@ async function readReceipt(input, learned = {}) {
   }
   const m = best.m;
   await classifyItems(best.items, String(m.store || ''), learned);
-  return { store: String(m.store || 'Compra').slice(0, 120), date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : null,
+  return { store: String(m.store || 'Compra').slice(0, 120), cnpj: String(m.cnpj || '').replace(/\D/g, '').slice(0, 14) || null, date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : null,
     total: best.total, category: m.category || 'Mercado',
     items: best.items.map(({ n, disc, ...i }) => i),
     check: { ok: best.ok, read: best.items.length, printed: best.printed, missing: best.missing, diff: best.diff } };
@@ -312,4 +314,4 @@ Escreva 2 ou 3 frases: reconheça o momento sem drama, dê UMA ação concreta p
   return String(out.text || '').slice(0, 600);
 }
 
-module.exports = { itemKey, _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, readFuel, categorize, enabled: () => !!KEY() };
+module.exports = { itemKey, _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, readFuel, classifyItems, categorize, enabled: () => !!KEY() };

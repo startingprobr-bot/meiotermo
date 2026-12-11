@@ -104,6 +104,7 @@ const COLUMNS = [
   ['txs', 'xfer', 'VARCHAR(16) NULL'], // transferência entre contas: as duas pontas (saída + entrada) têm o mesmo código
   ['txs', 'bill_id', 'INT NULL'], // compra que veio de uma fatura de cartão (bills)
   ['txs', 'viver_part', 'DECIMAL(12,2) NULL'], // parte de uma compra de mercado que conta na caixinha Viver (mimos + conveniência escolhida)
+  ['receipts', 'cnpj', 'VARCHAR(14) NULL'], // mercado identificado pelo CNPJ (base de preços)
   ['receipts', 'conv', 'VARCHAR(10) NULL'], // como a conveniência dessa nota conta: essencial | meio | viver
   ['members', 'reset_hash', 'VARCHAR(100) NULL'], // código de nova senha (guardado só o hash)
   ['members', 'reset_exp', 'DATETIME NULL'], // id da linha do extrato importado (evita importar duas vezes) // caixinhas que a família inclui no acordo (dízimo, doação...): JSON [{k,n,e,pct}]
