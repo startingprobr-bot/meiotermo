@@ -9,11 +9,14 @@ const pick = (html, re) => (html.match(re) || [])[1];
 function checkUrl(raw) {
   let u; try { u = new URL(String(raw || '').trim()); } catch { return null; }
   if (!/^https?:$/.test(u.protocol) || !/(^|\.)[a-z]{2}\.gov\.br$/.test(u.hostname)) return null;
+  // SP: o endereço curto do QR (/qrcode) é recusado pelo firewall quando vem de servidor; a página de consulta é a mesma
+  const path = /fazenda\.sp\.gov\.br$/.test(u.hostname) && /^\/qrcode\/?$/i.test(u.pathname) ? '/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx' : u.pathname;
   // o "|" do parâmetro p precisa ir codificado, senão o firewall da Fazenda recusa
-  return u.origin + u.pathname + u.search.replace(/\|/g, '%7C');
+  return u.origin + path + u.search.replace(/\|/g, '%7C');
 }
 
 function parse(html) {
+  if (/Request Rejected/i.test(html)) throw Object.assign(new Error('O site da Fazenda recusou a consulta. Tente de novo ou use a foto.'), { status: 502 });
   if (/QR Code inv[aá]lido/i.test(html)) throw Object.assign(new Error('A Fazenda não aceitou esse QR Code. Tente ler de novo ou use a foto.'), { status: 422 });
   const rows = html.split(/<tr[^>]*id="Item\s*\+?\s*\d+"[^>]*>/i).slice(1);
   const items = rows.map((r, k) => {
@@ -42,17 +45,32 @@ function parse(html) {
   return { store: store.slice(0, 120), cnpj, date: em ? `${em[3]}-${em[2]}-${em[1]}` : null, total: pay, items };
 }
 
+// http/https puro: o fetch do Node manda cabeçalhos extras (sec-fetch-*) e o firewall da Fazenda responde "Request Rejected"
+function get(url, hops = 4) {
+  return new Promise((ok, no) => {
+    const lib = url.startsWith('https:') ? require('https') : require('http');
+    const req = lib.get(url, { timeout: 20000, headers: {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+      Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } }, (r) => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops) {
+        r.resume();
+        const next = checkUrl(new URL(r.headers.location, url).href); // redirecionamento também só para gov.br
+        return next ? get(next, hops - 1).then(ok, no) : no(new Error('redirect'));
+      }
+      if (r.statusCode !== 200) { r.resume(); return no(new Error('status ' + r.statusCode)); }
+      let b = ''; r.setEncoding('utf8'); r.on('data', (d) => { b += d; }); r.on('end', () => ok(b)); r.on('error', no);
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', no);
+  });
+}
+
 async function readQr(url) {
   const u = checkUrl(url);
   if (!u) throw Object.assign(new Error('Esse QR Code não é de uma nota fiscal (NFC-e).'), { status: 400 });
-  let r;
-  try {
-    r = await fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(20000), headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } });
-  } catch { r = null; }
-  if (!r?.ok) throw Object.assign(new Error('O site da Fazenda não respondeu. Tente de novo ou use a foto.'), { status: 502 });
-  return parse(await r.text());
+  let html;
+  try { html = await get(u); } catch { throw Object.assign(new Error('O site da Fazenda não respondeu. Tente de novo ou use a foto.'), { status: 502 }); }
+  return parse(html);
 }
 
 module.exports = { readQr, parse, checkUrl };
