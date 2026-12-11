@@ -984,7 +984,7 @@ a.btn { text-decoration: none; }
 .fuel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .fuel-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 800; color: var(--soft); }
 select.desc { width: 100%; }
-.fuel-chk { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin: 12px 4px 4px; font-weight: 800; font-size: 13.5px; white-space: nowrap; }
+.fuel-chk { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 12px 4px 4px; font-weight: 800; font-size: 13.5px; white-space: nowrap; }
 .fuel-chk input { flex: none; width: 20px; height: 20px; margin: 0; }
 .fuel-sum { display: flex; align-items: baseline; gap: 14px; padding: 12px 14px; margin-top: 10px; }
 .fuel-sum b { flex: 1; } .fuel-sum big { font-size: 19px; font-weight: 900; }
