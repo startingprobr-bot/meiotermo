@@ -16,7 +16,7 @@ function checkUrl(raw) {
 }
 
 function parse(html) {
-  if (/Request Rejected/i.test(html)) throw Object.assign(new Error('O site da Fazenda recusou a consulta. Tente de novo ou use a foto.'), { status: 502 });
+  if (/Request Rejected/i.test(html)) throw Object.assign(new Error('O site da Fazenda recusou a consulta. Tente de novo ou use a foto.'), { status: 424 });
   if (/QR Code inv[aá]lido/i.test(html)) throw Object.assign(new Error('A Fazenda não aceitou esse QR Code. Tente ler de novo ou use a foto.'), { status: 422 });
   const rows = html.split(/<tr[^>]*id="Item\s*\+?\s*\d+"[^>]*>/i).slice(1);
   const items = rows.map((r, k) => {
@@ -75,8 +75,8 @@ async function readQr(url) {
   const u = checkUrl(url);
   if (!u) throw Object.assign(new Error('Esse QR Code não é de uma nota fiscal (NFC-e).'), { status: 400 });
   let html;
-  // o motivo vai na mensagem para dar para diagnosticar pelo print (timeout, status 403, ECONNRESET…)
-  try { html = await get(u); } catch (e) { throw Object.assign(new Error(`O site da Fazenda não respondeu (${e.code || e.message}). Use a foto.`), { status: 502 }); }
+  // 424, não 502: o proxy do servidor troca respostas 502 pela página de erro dele e a mensagem se perde. O motivo vai na mensagem para dar para diagnosticar pelo print (timeout, status 403, ECONNRESET…)
+  try { html = await get(u); } catch (e) { throw Object.assign(new Error(`O site da Fazenda não respondeu (${e.code || e.message}). Use a foto.`), { status: 424 }); }
   return parse(html);
 }
 
