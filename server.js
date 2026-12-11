@@ -683,6 +683,78 @@ app.post('/api/receipt/read', auth, wrap(async (req, res) => {
   res.json(await ai.readReceipt(images, Object.fromEntries(kinds.map(r => [r.k, r.kind]))));
 }));
 
+// ---- Abastecimento ----
+// Consumo entre dois tanques cheios: litros abastecidos desde o último cheio ÷ km rodados. Parcial só soma litros.
+function fuelStats(logs) {
+  const byCar = {};
+  for (const l of logs) (byCar[l.car_id] ||= []).push(l);
+  for (const list of Object.values(byCar)) {
+    list.sort((a, b) => a.km - b.km || a.id - b.id);
+    let lastKm = null, lit = 0, cost = 0;
+    for (const l of list) {
+      lit += +l.liters; cost += +l.total;
+      if (!l.is_full) continue;
+      if (lastKm !== null && l.km > lastKm && lit > 0) { l.kmpl = Math.round((l.km - lastKm) / lit * 100) / 100; l.cost_km = Math.round(cost / (l.km - lastKm) * 100) / 100; }
+      lastKm = l.km; lit = 0; cost = 0;
+    }
+  }
+  return logs;
+}
+app.get('/api/fuel', auth, wrap(async (req, res) => {
+  const fid = req.session.fid;
+  const [cars] = await pool.query('SELECT id,name FROM cars WHERE family_id=? AND active=1 ORDER BY id', [fid]);
+  const [stations] = await pool.query('SELECT id,name,lat,lng FROM stations WHERE family_id=? AND active=1 ORDER BY name', [fid]);
+  const [rows] = await pool.query('SELECT id,car_id,station_id,tx_id,date,fuel,liters,price,total,km,is_full FROM fuel_logs WHERE family_id=?', [fid]);
+  const logs = fuelStats(rows.map(r => ({ ...r, liters: +r.liters, price: +r.price, total: +r.total, date: r.date })));
+  logs.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  res.json({ cars, stations, logs: logs.slice(0, 300), last: logs[0] ? { car_id: logs[0].car_id, fuel: logs[0].fuel, station_id: logs[0].station_id, km: Math.max(...logs.filter(l => l.car_id === logs[0].car_id).map(l => l.km)) } : null });
+}));
+app.post('/api/fuel/read', auth, wrap(async (req, res) => {
+  const ok = (i) => /^data:image\/(jpeg|png|webp);base64,/.test(String(i || '')) ? String(i) : null;
+  const pump = ok(req.body.pump), dash = ok(req.body.dash);
+  if (!pump && !dash) throw bad('Envie pelo menos uma foto');
+  res.json(await ai.readFuel({ pump, dash }));
+}));
+app.post('/api/fuel', auth, wrap(async (req, res) => {
+  const m = await me(req), fid = m.family_id, b = req.body;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) throw bad('Data inválida');
+  const fuel = ['gasolina', 'etanol', 'diesel', 'gnv'].includes(b.fuel) ? b.fuel : 'gasolina';
+  let liters = Math.round(+b.liters * 1000) / 1000, price = Math.round(+b.price * 1000) / 1000, total = money(b.total);
+  if (!(total > 0) && liters > 0 && price > 0) total = money(liters * price);
+  if (!(liters > 0) && total > 0 && price > 0) liters = Math.round(total / price * 1000) / 1000;
+  if (!(price > 0) && total > 0 && liters > 0) price = Math.round(total / liters * 1000) / 1000;
+  if (!(total > 0 && liters > 0 && price > 0)) throw bad('Preciso de pelo menos dois: litros, preço do litro e valor total');
+  const km = Math.round(+b.km);
+  if (!(km > 0)) throw bad('Qual a quilometragem do painel?');
+  // carro e posto novos nascem aqui mesmo (só o nome; o posto guarda a localização de agora)
+  let carId = +b.car_id || 0;
+  if (carId) { const [[c]] = await pool.query('SELECT id FROM cars WHERE id=? AND family_id=? AND active=1', [carId, fid]); carId = c?.id || 0; }
+  if (!carId) { const [r] = await pool.query('INSERT INTO cars (family_id,name) VALUES (?,?)', [fid, String(b.car_name || 'Meu carro').trim().slice(0, 40) || 'Meu carro']); carId = r.insertId; }
+  let st = null, stId = +b.station_id || 0;
+  if (stId) [[st]] = await pool.query('SELECT id,name FROM stations WHERE id=? AND family_id=? AND active=1', [stId, fid]);
+  if (!st && String(b.station_name || '').trim()) {
+    const lat = Number.isFinite(+b.lat) && b.lat !== null && b.lat !== '' ? +b.lat : null, lng = Number.isFinite(+b.lng) && b.lng !== null && b.lng !== '' ? +b.lng : null;
+    const name = String(b.station_name).trim().slice(0, 60);
+    const [r] = await pool.query('INSERT INTO stations (family_id,name,lat,lng) VALUES (?,?,?,?)', [fid, name, lat, lng]);
+    st = { id: r.insertId, name };
+  }
+  const [[acc]] = await pool.query('SELECT id FROM accounts WHERE id=? AND family_id=?', [+b.account_id || 0, fid]);
+  let [[cat]] = await pool.query("SELECT id FROM categories WHERE family_id=? AND active=1 AND kind='out' AND name='Combustível' LIMIT 1", [fid]);
+  if (!cat) { const [r] = await pool.query("INSERT INTO categories (family_id,name,emoji,kind,box,sort) VALUES (?,'Combustível','h:FuelStation','out','essencial',50)", [fid]); cat = { id: r.insertId }; }
+  const [tx] = await pool.query('INSERT INTO txs (family_id,member_id,type,date,amount,description,category_id,account_id,paid) VALUES (?,?,?,?,?,?,?,?,?)',
+    [fid, m.id, 'out', b.date, total, `Combustível${st ? ' · ' + st.name : ''}`.slice(0, 120), cat.id, acc?.id || null, b.date <= today() ? 1 : 0]);
+  const [r] = await pool.query('INSERT INTO fuel_logs (family_id,car_id,station_id,tx_id,date,fuel,liters,price,total,km,is_full) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [fid, carId, st?.id || null, tx.insertId, b.date, fuel, liters, price, total, km, b.full === false ? 0 : 1]);
+  res.json({ id: r.insertId });
+}));
+app.delete('/api/fuel/:id', auth, wrap(async (req, res) => {
+  const [[l]] = await pool.query('SELECT id,tx_id FROM fuel_logs WHERE id=? AND family_id=?', [req.params.id, req.session.fid]);
+  if (!l) throw bad('Não encontrei esse abastecimento');
+  if (l.tx_id) await pool.query('DELETE FROM txs WHERE id=? AND family_id=?', [l.tx_id, req.session.fid]);
+  await pool.query('DELETE FROM fuel_logs WHERE id=?', [l.id]);
+  res.json({ ok: true });
+}));
+
 // ---- Fatura do cartão ----
 app.post('/api/bill/read', auth, wrap(async (req, res) => {
   const images = (Array.isArray(req.body.images) ? req.body.images : []).slice(0, 8).map(String)

@@ -978,3 +978,16 @@ a.btn { text-decoration: none; }
 .fb-sel select { min-width: 0; padding: 9px 10px; border-radius: 12px; border: 0; background: var(--bg, #f6f4fb); font: inherit; font-size: 13px; font-weight: 700; color: inherit; }
 .fb-sel select[data-f="cat"] { grid-column: 1 / -1; }
 .hbar { cursor: pointer; } .hbar.on { background: var(--lav-l); border-radius: 12px; }
+/* abastecimento */
+.fuel-photos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fuel-photos .btn.on { background: var(--lav-l); }
+.fuel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.fuel-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 800; color: var(--soft); }
+select.desc { width: 100%; }
+.fuel-chk { display: flex; align-items: center; gap: 8px; margin: 12px 4px 4px; font-weight: 800; font-size: 13.5px; }
+.fuel-chk small { color: var(--muted); font-weight: 700; }
+.fuel-sum { display: flex; align-items: baseline; gap: 14px; padding: 12px 14px; margin-top: 10px; }
+.fuel-sum b { flex: 1; } .fuel-sum big { font-size: 19px; font-weight: 900; }
+.fuel-h { margin: 16px 4px 6px; font-size: 13px; color: var(--soft); }
+.fuel-row { display: flex; align-items: center; gap: 10px; padding: 10px; }
+.fuel-row .mid { flex: 1; min-width: 0; } .fuel-row small { display: block; color: var(--muted); font-weight: 700; font-size: 12px; }

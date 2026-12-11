@@ -254,6 +254,22 @@ async function readBill({ images = [], text = '' }) {
   };
 }
 
+ // Bomba e painel: lê preço, litros, total, combustível e quilometragem das fotos (qualquer uma pode faltar)
+async function readFuel({ pump, dash }) {
+  if (!KEY()) throw Object.assign(new Error('Para ler as fotos, configure a chave do GPT (OPENAI_API_KEY). Dá para digitar à mão.'), { status: 503 });
+  const imgs = [pump && ['Foto da BOMBA de combustível:', pump], dash && ['Foto do PAINEL do carro (hodômetro):', dash]].filter(Boolean);
+  const content = imgs.flatMap(([t, url]) => [{ type: 'text', text: t }, { type: 'image_url', image_url: { url, detail: 'high' } }]);
+  const out = await chat([
+    { role: 'system', content: `Você lê fotos de abastecimento no Brasil. Responda só JSON:
+{"price":preço do litro (R$/L) ou null,"liters":litros abastecidos ou null,"total":valor total em R$ ou null,"fuel":"gasolina"|"etanol"|"diesel"|"gnv"|null,"km":quilometragem TOTAL do hodômetro (inteiro) ou null}
+- Bomba: display com "Valor a pagar/Total R$", "Volume/Litros" e "Preço/L". Painel: use o hodômetro total, NÃO o parcial (trip).
+- Se um dado não estiver legível, devolva null. Nunca invente. Use ponto como decimal.` },
+    { role: 'user', content }], 400, { model: RECEIPT_MODEL(), timeout: 45000 });
+  const n = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+  return { price: n(out.price), liters: n(out.liters), total: n(out.total), km: n(out.km) ? Math.round(out.km) : null,
+    fuel: ['gasolina', 'etanol', 'diesel', 'gnv'].includes(out.fuel) ? out.fuel : null };
+}
+
 // Extrato importado: sugere a categoria das linhas que as regras não reconheceram. Devolve { índice: "nome da categoria" }
 async function categorize(items, cats) {
   const out = await chat([
@@ -296,4 +312,4 @@ Escreva 2 ou 3 frases: reconheça o momento sem drama, dê UMA ação concreta p
   return String(out.text || '').slice(0, 600);
 }
 
-module.exports = { itemKey, _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, categorize, enabled: () => !!KEY() };
+module.exports = { itemKey, _tidy: tidyReceipt, _merge: mergeReceipt, advice, ask, mediate, weeklyNote, readReceipt, readBill, readFuel, categorize, enabled: () => !!KEY() };

@@ -85,6 +85,13 @@ const SCHEMA = [
 `CREATE TABLE IF NOT EXISTS item_kinds (
   family_id INT NOT NULL, k VARCHAR(80) NOT NULL, kind VARCHAR(12) NOT NULL,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (family_id, k))`,
+// Abastecimentos: carros, postos (com a localização, para o app reconhecer) e cada abastecimento
+`CREATE TABLE IF NOT EXISTS cars (id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(40) NOT NULL, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
+`CREATE TABLE IF NOT EXISTS stations (id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(60) NOT NULL, lat DOUBLE NULL, lng DOUBLE NULL, active TINYINT NOT NULL DEFAULT 1, INDEX(family_id))`,
+`CREATE TABLE IF NOT EXISTS fuel_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, car_id INT NOT NULL, station_id INT NULL, tx_id INT NULL, date DATE NOT NULL,
+  fuel VARCHAR(16) NOT NULL, liters DECIMAL(8,3) NOT NULL, price DECIMAL(8,3) NOT NULL, total DECIMAL(10,2) NOT NULL, km INT NOT NULL,
+  is_full TINYINT NOT NULL DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id, car_id, km))`,
 ];
 // Colunas novas em tabelas que já existem no servidor
 const COLUMNS = [

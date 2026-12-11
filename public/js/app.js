@@ -25,6 +25,7 @@ const ICONS = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
   tips: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  fuel: '<path d="M4 20V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v15"/><path d="M3 20h12"/><path d="M6.5 8h5"/><path d="M14 10h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
   cam: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
   filter: '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
@@ -235,15 +236,15 @@ function renderShell() {
     <button data-tab="home" aria-label="Início">${icNav('home')}</button>
     <button data-tab="tips" aria-label="Análise e conselhos">${icNav('tips')}<i class="badge hide" id="tipBadge"></i></button>
     <button class="plus" id="plus" aria-label="Novo lançamento">${ic('plus')}</button>
-    <button class="cam" id="cam" aria-label="Ler nota fiscal">${icNav('cam')}</button>
+    <button class="cam" id="cam" aria-label="Abastecimento">${icNav('fuel')}</button>
     <button data-tab="me" aria-label="Eu">${icNav('user')}</button>
   </nav>
   <input type="file" accept="image/*" capture="environment" id="camInput" hidden>
   <input type="file" accept="image/*" id="galInput" multiple hidden>`;
   $$('.nav [data-tab]').forEach(b => b.onclick = () => { Sound.play('tap'); go(b.dataset.tab); });
   $('#plus').onclick = () => { Sound.play('pop'); txForm(); };
-  // câmera abre direto (capture); a galeria fica como opção na tela de novo lançamento
-  $('#cam').onclick = () => { Sound.play('tap'); $('#camInput').click(); };
+  // o botão da barra agora é o abastecimento; a nota (foto ou galeria) fica dentro do "+"
+  $('#cam').onclick = () => { Sound.play('tap'); fuelSheet(); };
   ['#camInput', '#galInput'].forEach(s => $(s).onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addShots(fs); });
 }
 // ---------- Botão "voltar" do celular ----------
@@ -912,7 +913,10 @@ function txForm(t = null, preset = {}) {
   val.oninput = () => { f.cents = Math.min(+val.value.replace(/\D/g, '') || 0, 99999999999); fmt(); repT(); };
   val.onfocus = () => setTimeout(() => val.setSelectionRange(val.value.length, val.value.length), 0);
   $('#paid', el).onclick = (e) => { f.paid = !f.paid; e.currentTarget.classList.toggle('on', f.paid); Sound.play('tap'); paint(); };
-  $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); $('#galInput').click(); });
+  $('#gal', el)?.addEventListener('click', () => { Sound.play('tap'); close(); setTimeout(() => {
+    const { el: pick, close: c2 } = sheet(`<h2>Ler uma nota${closeBtn}</h2><div class="btns"><button class="btn ghost" id="pCam">${ic('cam')} Tirar foto</button><button class="btn ghost" id="pGal">${ic('gallery')} Da galeria</button></div>`);
+    $('#pCam', pick).onclick = () => { c2(); $('#camInput').click(); }; $('#pGal', pick).onclick = () => { c2(); $('#galInput').click(); };
+  }, 230); });
   $('#impX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); importSheet(); });
   $('#billX', el)?.addEventListener('click', () => { Sound.play('tap'); close(); billSheet(); });
   let scope = 'one';
