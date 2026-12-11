@@ -140,19 +140,27 @@ const KIND_RULES = `Você classifica itens de uma compra de casa em 3 grupos. Os
 - "conveniencia": pronto ou semipronto que costuma sair mais caro do que fazer em casa: refeição pronta ou resfriada (macarrão ao sugo, panqueca, lasanha, strogonoff pronto), massa fresca pronta de pastel/folhada/pizza, macarrão instantâneo, salgado congelado ou pronto (nuggets, empanado, hambúrguer), fruta ou salada cortada/porcionada, água ou suco em garrafinha individual, tempero ou molho pronto de sachê, mistura pronta para bolo.
 - "mimo": prazer e besteirinha, o que ninguém precisa para a casa funcionar: doce, chocolate, bala, paçoca, biscoito recheado, sorvete, salgadinho de pacote, refrigerante, energético, bebida alcoólica, petisco, bombom, achocolatado em pó.
 Na dúvida entre essencial e outro grupo, escolha "essencial": nunca ponha como mimo algo que serve para cozinhar ou comer no dia a dia. Fruta, verdura e legume sempre são essencial.`;
-async function classifyItems(items, store, learned = {}) {
+async function classifyItems(items, store, learned = {}, names = {}) {
   if (!items.length) return;
   try {
-    const out = await chat([{ role: 'system', content: `${KIND_RULES}\nResponda só JSON: {"kinds":["essencial|conveniencia|mimo", ...]} com exatamente um valor por item, na mesma ordem da lista.` },
-      { role: 'user', content: `Mercado/loja: ${store}\n` + items.map((i, k) => `${k + 1}. ${i.name}`).join('\n') }], 1500 + items.length * 12, { model: RECEIPT_MODEL(), timeout: 45000 });
+    const out = await chat([{ role: 'system', content: `${KIND_RULES}
+Além do grupo, dê a cada item o nome do produto em português claro, curto e genérico (sem marca e sem peso) e a marca, se aparecer.
+Ex.: "LT COND MOCA 395G" → {"p":"Leite condensado","b":"Moça"}; "FRALDINHA BOV MM CRY PC KG" → {"p":"Fraldinha bovina","b":null}.
+Responda só JSON: {"kinds":["essencial|conveniencia|mimo", ...],"names":[{"p":"...","b":"... ou null"}, ...]} com exatamente um valor por item, na mesma ordem da lista.` },
+      { role: 'user', content: `Mercado/loja: ${store}\n` + items.map((i, k) => `${k + 1}. ${i.name}`).join('\n') }], 1500 + items.length * 40, { model: RECEIPT_MODEL(), timeout: 45000 });
     if (Array.isArray(out.kinds) && out.kinds.length === items.length)
       out.kinds.forEach((k, i) => { if (['essencial', 'conveniencia', 'mimo'].includes(k)) items[i].kind = k; });
+    if (Array.isArray(out.names) && out.names.length === items.length)
+      out.names.forEach((x, i) => { if (x?.p) { items[i].product = String(x.p).slice(0, 50); items[i].brand = x.b ? String(x.b).slice(0, 30) : null; } });
   } catch { /* sem classificação da IA: tudo essencial e a pessoa ajusta */ }
   // o que a família já corrigiu antes vale mais do que o palpite da IA
-  for (const i of items) { const k = learned[itemKey(i)]; if (k) i.kind = k; }
+  for (const i of items) {
+    const k = learned[itemKey(i)]; if (k) i.kind = k;
+    const n = names[itemKey(i)]; if (n) { i.product = n.p; i.brand = n.b; }
+  }
 }
 const badness = (t) => t.missing.length * 10 + (t.printed ? Math.abs(t.items.length - t.printed) * 10 : 0) + Math.abs(t.diff);
-async function readReceipt(input, learned = {}) {
+async function readReceipt(input, learned = {}, names = {}) {
   if (!KEY()) throw Object.assign(new Error('Configure a chave do GPT (OPENAI_API_KEY) para ler notas.'), { status: 503 });
   const images = (Array.isArray(input) ? input : [input]).filter(Boolean), many = images.length > 1;
   let best = null;
@@ -186,7 +194,7 @@ async function readReceipt(input, learned = {}) {
     }
   }
   const m = best.m;
-  await classifyItems(best.items, String(m.store || ''), learned);
+  await classifyItems(best.items, String(m.store || ''), learned, names);
   return { store: String(m.store || 'Compra').slice(0, 120), cnpj: String(m.cnpj || '').replace(/\D/g, '').slice(0, 14) || null, date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : null,
     total: best.total, category: m.category || 'Mercado',
     items: best.items.map(({ n, disc, ...i }) => i),

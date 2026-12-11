@@ -997,3 +997,19 @@ select.desc { width: 100%; }
 .scanbox i { position: absolute; inset: 18% 12%; border: 3px solid rgba(255,255,255,.85); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); }
 .rc-ok { display: flex; align-items: center; gap: 6px; margin: 0 4px 10px; font-size: 13px; font-weight: 800; color: #2F9C77; }
 .rc-ok svg { width: 16px; height: 16px; }
+/* lista de compras */
+.shop-add { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 10px; }
+.shop-it { display: flex; align-items: center; gap: 10px; padding: 9px 8px; }
+.shop-it .mid { flex: 1; min-width: 0; } .shop-it small { display: block; color: var(--muted); font-weight: 700; font-size: 12px; }
+.shop-it small b { color: var(--ink, inherit); }
+.shop-ck { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--lav-d); display: grid; place-items: center; color: #fff; }
+.shop-ck svg { width: 16px; height: 16px; }
+.shop-it.done .shop-ck { background: var(--lav-d); }
+.shop-it.done b { text-decoration: line-through; opacity: .55; }
+.icon-btn.sm { width: 34px; height: 34px; } .icon-btn.sm svg { width: 18px; height: 18px; } .icon-btn.sm.on { background: var(--lav-l); }
+.shop-done { margin-top: 12px; } .shop-done summary { font-weight: 800; color: var(--soft); padding: 6px 4px; cursor: pointer; }
+.shop-tot { display: flex; gap: 8px; overflow-x: auto; padding: 10px; margin-bottom: 10px; }
+.shop-tot > div { flex: 1 0 auto; display: flex; flex-direction: column; padding: 6px 10px; border-radius: 12px; background: var(--bg, #f6f4fb); }
+.shop-tot > div:first-child { background: var(--mint-l, #E6F6EF); }
+.shop-tot span { font-size: 17px; font-weight: 900; } .shop-tot small { color: var(--muted); font-weight: 700; font-size: 11.5px; }
+.pr-g { width: 100%; text-align: left; }

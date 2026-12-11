@@ -681,7 +681,7 @@ app.post('/api/receipt/read', auth, wrap(async (req, res) => {
   const images = list.slice(0, 6).map(String).filter(i => /^data:image\/(jpeg|png|webp);base64,/.test(i));
   if (!images.length) throw bad('Envie uma foto');
   const [kinds] = await pool.query('SELECT k,kind FROM item_kinds WHERE family_id=?', [req.session.fid]);
-  res.json(await ai.readReceipt(images, Object.fromEntries(kinds.map(r => [r.k, r.kind]))));
+  res.json(await ai.readReceipt(images, Object.fromEntries(kinds.map(r => [r.k, r.kind])), await learnedNames(req.session.fid)));
 }));
 
 // ---- Abastecimento ----
@@ -760,8 +760,75 @@ app.post('/api/receipt/qr', auth, wrap(async (req, res) => {
   const r = await nfce.readQr(req.body.url);
   const [kinds] = await pool.query('SELECT k,kind FROM item_kinds WHERE family_id=?', [req.session.fid]);
   r.items.forEach(i => { i.kind = 'essencial'; });
-  await ai.classifyItems(r.items, r.store, Object.fromEntries(kinds.map(x => [x.k, x.kind])));
+  await ai.classifyItems(r.items, r.store, Object.fromEntries(kinds.map(x => [x.k, x.kind])), await learnedNames(req.session.fid));
   res.json({ ...r, category: 'Mercado', items: r.items.map(({ n, ...i }) => i), check: { ok: true, read: r.items.length, printed: r.items.length, missing: [], diff: 0 }, source: 'qr' });
+}));
+
+// ---- Base de preços (montada das notas guardadas) e lista de compras ----
+async function learnedNames(fid) {
+  const [r] = await pool.query('SELECT k,product,brand FROM product_names WHERE family_id=?', [fid]);
+  return Object.fromEntries(r.map(x => [x.k, { p: x.product, b: x.brand }]));
+}
+const normStore = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\b(ltda|s\/?a|me|epp|com(ercio)?|de|do|da|e|prod(utos)?|alim(entos|enticios)?)\b|[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// Cada item de cada nota vira uma observação de preço: produto, mercado, data, preço do rótulo e o que foi pago por unidade
+app.get('/api/prices', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, names = await learnedNames(fid);
+  const [rs] = await pool.query(`SELECT r.id, r.store, r.cnpj, r.items, MIN(t.date) date FROM receipts r JOIN txs t ON t.receipt_id=r.id
+    WHERE r.family_id=? GROUP BY r.id ORDER BY date DESC LIMIT 500`, [fid]);
+  const obs = [];
+  for (const r of rs) {
+    let items; try { items = JSON.parse(r.items); } catch { continue; }
+    for (const i of Array.isArray(items) ? items : []) {
+      if (!i?.name || !(+i.price > 0)) continue;
+      const k = ai.itemKey(i), n = names[k] || (i.code ? names['c' + i.code] : null), qty = +i.qty > 0 ? +i.qty : 1;
+      const unit = +i.unit_price > 0 ? +i.unit_price : money(i.price / qty);
+      // desconto do clube/promoção: o que saiu de fato por unidade (rótulo × proporção paga)
+      const paid = money(unit * Math.min(1, Math.max(0.3, i.price / (unit * qty || i.price))));
+      obs.push({ k, name: i.name, product: n?.p || i.product || null, brand: n ? n.b : i.brand || null, code: i.code || null,
+        store: r.store, sk: r.cnpj || normStore(r.store), date: r.date, unit: i.unit || 'UN', unit_price: unit, paid });
+    }
+  }
+  res.json({ obs });
+}));
+// Corrigir o nome de um produto (ou ligar um código de barras a um nome): vale para todas as notas com aquele item
+app.put('/api/products/name', auth, wrap(async (req, res) => {
+  const k = String(req.body.k || '').slice(0, 80), product = String(req.body.product || '').trim().slice(0, 60);
+  if (!k || !product) throw bad('Dê um nome ao produto');
+  const brand = String(req.body.brand || '').trim().slice(0, 40) || null;
+  await pool.query('INSERT INTO product_names (family_id,k,product,brand) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE product=VALUES(product),brand=VALUES(brand)', [req.session.fid, k, product, brand]);
+  res.json({ ok: true });
+}));
+app.get('/api/shop', auth, wrap(async (req, res) => {
+  const [open] = await pool.query('SELECT id,name,code,done FROM shop_items WHERE family_id=? AND done=0 ORDER BY id', [req.session.fid]);
+  const [done] = await pool.query('SELECT id,name,code,done FROM shop_items WHERE family_id=? AND done=1 ORDER BY done_at DESC LIMIT 80', [req.session.fid]);
+  res.json({ items: [...open, ...done] });
+}));
+app.post('/api/shop', auth, wrap(async (req, res) => {
+  const name = String(req.body.name || '').trim().slice(0, 80);
+  if (!name) throw bad('Escreva o item');
+  // já comprado antes com o mesmo nome: volta para a lista em vez de duplicar
+  const [[old]] = await pool.query('SELECT id FROM shop_items WHERE family_id=? AND LOWER(name)=LOWER(?) ORDER BY done LIMIT 1', [req.session.fid, name]);
+  if (old) { await pool.query('UPDATE shop_items SET done=0,done_at=NULL WHERE id=?', [old.id]); return res.json({ id: old.id }); }
+  const [r] = await pool.query('INSERT INTO shop_items (family_id,name) VALUES (?,?)', [req.session.fid, name]);
+  res.json({ id: r.insertId });
+}));
+app.put('/api/shop/:id', auth, wrap(async (req, res) => {
+  const fid = req.session.fid, b = req.body;
+  const [[it]] = await pool.query('SELECT id,name FROM shop_items WHERE id=? AND family_id=?', [+req.params.id, fid]);
+  if (!it) throw bad('Item não encontrado');
+  if (b.done !== undefined) await pool.query('UPDATE shop_items SET done=?,done_at=IF(?,NOW(),NULL) WHERE id=?', [b.done ? 1 : 0, b.done ? 1 : 0, it.id]);
+  if (b.code !== undefined) {
+    const code = String(b.code || '').replace(/\D/g, '').slice(0, 20) || null;
+    await pool.query('UPDATE shop_items SET code=? WHERE id=?', [code, it.id]);
+    // código lido no mercado: as próximas notas com esse código já chegam com o nome deste item
+    if (code && code.length >= 8) await pool.query('INSERT IGNORE INTO product_names (family_id,k,product) VALUES (?,?,?)', [fid, 'c' + code, it.name.slice(0, 60)]);
+  }
+  res.json({ ok: true });
+}));
+app.delete('/api/shop/:id', auth, wrap(async (req, res) => {
+  if (req.params.id === 'done') await pool.query('DELETE FROM shop_items WHERE family_id=? AND done=1', [req.session.fid]);
+  else await pool.query('DELETE FROM shop_items WHERE id=? AND family_id=?', [+req.params.id, req.session.fid]);
+  res.json({ ok: true });
 }));
 
 // ---- Fatura do cartão ----

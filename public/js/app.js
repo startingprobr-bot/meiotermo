@@ -25,6 +25,8 @@ const ICONS = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
   tips: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  cart: '<path d="M3 4h2l2.2 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
+  barcode: '<path d="M4 6v12M7 6v12M10 6v12M14 6v12M17 6v12M20 6v12"/>',
   fuel: '<path d="M4 20V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v15"/><path d="M3 20h12"/><path d="M6.5 8h5"/><path d="M14 10h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
   cam: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
@@ -334,6 +336,7 @@ function renderHome() {
     <button class="icon-btn bell" id="bellB" aria-label="Avisos">${ic('bell')}<i class="bell-n hide" id="bellN"></i></button>
     <button class="icon-btn ai-btn" id="aiB" aria-label="Pergunte ao Tindin">${ic('ai')}<i class="badge hide" id="aiBadge"></i></button>
     <button class="icon-btn" id="snd" aria-label="Som">${ic(Sound.on() ? 'sound' : 'mute')}</button>
+    <button class="icon-btn" id="shopB" aria-label="Lista de compras">${ic('cart')}</button>
     <button class="icon-btn" id="srch" aria-label="Buscar">${ic('search')}</button>
   </header>
   <div class="months" id="months">${monthChips()}</div>
@@ -374,6 +377,7 @@ function renderHome() {
   $('#aiB').onclick = () => { Sound.play('pop'); chatSheet(); };
   $('#meChip').onclick = () => { Sound.play('tap'); go('me'); };
   $('#bellB').onclick = () => { Sound.play('tap'); bellSheet(); };
+  $('#shopB').onclick = () => { Sound.play('tap'); shopSheet(); };
   // carrossel do topo: bolinhas acompanham o arraste e levam à página tocada
   { const tr = $('#hcTrack'), dots = $$('#hcDots button');
     const cur = () => Math.round(tr.scrollLeft / tr.clientWidth);

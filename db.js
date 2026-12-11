@@ -92,6 +92,11 @@ const SCHEMA = [
   id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, car_id INT NOT NULL, station_id INT NULL, tx_id INT NULL, date DATE NOT NULL,
   fuel VARCHAR(16) NOT NULL, liters DECIMAL(8,3) NOT NULL, price DECIMAL(8,3) NOT NULL, total DECIMAL(10,2) NOT NULL, km INT NOT NULL,
   is_full TINYINT NOT NULL DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id, car_id, km))`,
+// Nome de produto que a família corrigiu (ou ligou a um código de barras): vale para todas as notas com aquele item
+`CREATE TABLE IF NOT EXISTS product_names (family_id INT NOT NULL, k VARCHAR(80) NOT NULL, product VARCHAR(60) NOT NULL, brand VARCHAR(40) NULL, PRIMARY KEY (family_id, k))`,
+// Lista de compras (estilo bloco de notas): o que foi marcado fica guardado, escondido
+`CREATE TABLE IF NOT EXISTS shop_items (id INT AUTO_INCREMENT PRIMARY KEY, family_id INT NOT NULL, name VARCHAR(80) NOT NULL, code VARCHAR(20) NULL,
+  done TINYINT NOT NULL DEFAULT 0, done_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(family_id, done))`,
 ];
 // Colunas novas em tabelas que já existem no servidor
 const COLUMNS = [
