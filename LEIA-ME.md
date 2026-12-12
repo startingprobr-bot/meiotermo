@@ -26,6 +26,13 @@ Sem a chave, o app funciona com dicas prontas, mas **não lê notas fiscais**.
    - `APP_URL=https://seu-dominio`
 3. Porta do app: **3100**. Ligue o HTTPS no domínio (os avisos no celular precisam de HTTPS).
 
+### Nota pelo QR Code (repassador no Brasil)
+A Fazenda de SP corta conexões de servidores fora do Brasil (a Hetzner dá `ECONNRESET`). Por isso a consulta sai por uma máquina no Brasil:
+1. Numa máquina no Brasil (VPS em São Paulo, por exemplo), com Node 18+: copie `nfce.js` e `relay.js` e rode
+   `NFCE_RELAY_KEY=um-segredo-longo PORT=3200 node relay.js` (de preferência atrás de HTTPS).
+2. No App do EasyPanel, adicione `NFCE_RELAY=https://endereco-do-repassador` e `NFCE_RELAY_KEY=` o mesmo segredo.
+Sem essas variáveis, o app consulta a Fazenda direto (funciona quando o servidor está no Brasil). A foto da nota funciona sempre.
+
 ## Como usar
 - **Bruno** cria a família (aba "Criar família") e, em **Eu**, envia o código de convite.
 - **Carol** entra pela aba "Tenho código".
