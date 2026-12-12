@@ -46,12 +46,12 @@ function parse(html) {
 }
 
 // http/https puro: o fetch do Node manda cabeçalhos extras (sec-fetch-*) e o firewall da Fazenda responde "Request Rejected"
-function get(url, hops = 4, until = Date.now() + 15000) {
+function get(url, hops = 4, until = Date.now() + 15000, extra = {}) {
   return new Promise((ok, no) => {
     const lib = url.startsWith('https:') ? require('https') : require('http');
     const req = lib.get(url, { timeout: 10000, headers: {
       'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } }, (r) => {
+      Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9', ...extra } }, (r) => {
       try {
         if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops) {
           r.resume(); clearTimeout(cap);
@@ -76,8 +76,10 @@ async function readQr(url) {
   if (!u) throw Object.assign(new Error('Esse QR Code não é de uma nota fiscal (NFC-e).'), { status: 400 });
   let html;
   // 424, não 502: o proxy do servidor troca respostas 502 pela página de erro dele e a mensagem se perde. O motivo vai na mensagem para dar para diagnosticar pelo print (timeout, status 403, ECONNRESET…)
-  try { html = await get(u); } catch (e) { throw Object.assign(new Error(`O site da Fazenda não respondeu (${e.code || e.message}). Use a foto.`), { status: 424 }); }
+  // a Fazenda de SP corta conexões de servidores fora do Brasil: com NFCE_RELAY, a consulta sai pelo repassador (relay.js) numa máquina no Brasil
+  const relay = process.env.NFCE_RELAY;
+  try { html = relay ? await get(relay.replace(/\/$/, '') + '/?u=' + encodeURIComponent(u), 0, Date.now() + 20000, { 'x-key': process.env.NFCE_RELAY_KEY || '' }) : await get(u); } catch (e) { throw Object.assign(new Error(`O site da Fazenda não respondeu (${e.code || e.message}). Use a foto.`), { status: 424 }); }
   return parse(html);
 }
 
-module.exports = { readQr, parse, checkUrl };
+module.exports = { readQr, parse, checkUrl, get };
